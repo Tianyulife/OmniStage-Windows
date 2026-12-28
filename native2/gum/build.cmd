@@ -20,7 +20,7 @@ cl %COMMON% /Od /I"%GUMKIT%" native2\gum\tests.cpp /Fo:build\native\gum-tests.ob
 if errorlevel 1 exit /b 1
 build\native\gum-tests.exe
 if errorlevel 1 exit /b 1
-cl %COMMON% /I"%GUMKIT%" /LD native2\gum\agent.cpp /Fo:build\native\gum-agent.obj /Fe:dist\ost\Gum-Optimized\OST-Capture.dll /link /INCREMENTAL:NO "%GUMKIT%\frida-gum.lib" %LIBS%
+cl %COMMON% /I"%GUMKIT%" /LD native2\gum\agent.cpp /Fo:build\native\gum-agent.obj /Fe:dist\ost\Gum-Optimized\OST-Capture.dll /link /INCREMENTAL:NO /IMPLIB:build\native\gum-agent.lib "%GUMKIT%\frida-gum.lib" %LIBS%
 if errorlevel 1 exit /b 1
 cl %COMMON% /I"%COREKIT%" native2\gum\inject_test.cpp /Fo:build\native\gum-inject-test.obj /Fe:build\native\gum-inject-test.exe /link /INCREMENTAL:NO "%COREKIT%\frida-core.lib" %LIBS%
 if errorlevel 1 exit /b 1
@@ -28,7 +28,7 @@ build\native\gum-inject-test.exe dist\ost\Gum-Optimized\OST-Capture.dll
 if errorlevel 1 exit /b 1
 pwsh -NoProfile -Command "$h=(Get-FileHash dist/ost/Gum-Optimized/OST-Capture.dll -Algorithm SHA256).Hash.ToLowerInvariant();[IO.File]::WriteAllText('build/native/gum_hash.hpp','#define GUM_DLL_SHA256 '+[char]34+$h+[char]34)"
 if errorlevel 1 exit /b 1
-cl %COMMON% /I"%COREKIT%" native2\gum\source.cpp /Fo:build\native\gum-source.obj /Fe:dist\ost\Gum-Optimized\OST-GumSource.exe /link /INCREMENTAL:NO "%COREKIT%\frida-core.lib" %LIBS%
+cl %COMMON% /I"%COREKIT%" native2\gum\source.cpp /Fo:build\native\gum-source.obj /Fe:dist\ost\Gum-Optimized\OST-GumSource.exe /link /INCREMENTAL:NO /IMPLIB:build\native\gum-source.lib "%COREKIT%\frida-core.lib" %LIBS%
 if errorlevel 1 exit /b 1
 pwsh -NoProfile -Command "$h=(Get-FileHash dist/ost/Gum-Optimized/OST-GumSource.exe -Algorithm SHA256).Hash.ToLowerInvariant();[IO.File]::WriteAllText('build/native/gum_source_hash.hpp','#define SOURCE_SHA256 '+[char]34+$h+[char]34)"
 if errorlevel 1 exit /b 1
