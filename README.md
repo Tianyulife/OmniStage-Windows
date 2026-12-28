@@ -1,8 +1,8 @@
-# OmniStage
+# OmniStage Windows
 
 用雷电直连把 Windows 普通 PCM 和游戏空间音频对象发送给 Mac，在接收端完成空间渲染。支持 48 kHz Float32、声床、动态对象、位置和增益。
 
-**[下载 Windows x64 发送端](https://github.com/Tianyulife/OmniStage/releases/latest/download/OmniStage-Compat2-x64.zip)** · [Release 和 SHA-256](https://github.com/Tianyulife/OmniStage/releases) · [Mac 接入说明](MAC-L2-接入说明.md)
+**[下载 Windows x64 发送端](https://github.com/Tianyulife/OmniStage-Windows/releases/latest/download/OmniStage-Compat2-x64.zip)** · [Release 和 SHA-256](https://github.com/Tianyulife/OmniStage-Windows/releases) · [Mac 接入说明](MAC-L2-接入说明.md)
 
 **[下载 Mac 接收端 v0.1.0](https://github.com/Tianyulife/OmniStage-Mac/releases/download/v0.1.0/OmniStage-Mac-0.1.0-arm64.dmg)** · [Mac 项目与最新版本](https://github.com/Tianyulife/OmniStage-Mac)
 
@@ -47,7 +47,7 @@ dist\ost\Native2\OST-Native.exe --preflight
 OST-Native.exe 可独立发送 PCM，支持应用主动提交对象。OST-Compat.exe 游戏模式另需将对应 Release 的 OST-ObjectSource.exe 放在同一目录，程序会核对 SHA-256。自检报告在 diagnostics\native。
 
 - [发送端设计、性能指标与故障恢复](native2/README.md)
-- [下载 C++ SDK 与原生发送端](https://github.com/Tianyulife/OmniStage/releases/latest/download/OST-Scene-SDK-x64.zip) · [SDK 用法](docs/SDK.md)
+- [下载 C++ SDK 与原生发送端](https://github.com/Tianyulife/OmniStage-Windows/releases/latest/download/OST-Scene-SDK-x64.zip) · [SDK 用法](docs/SDK.md)
 - [Mac 收包、重组和验证](MAC-L2-接入说明.md)
 
 native2 是当前 Windows C++ 发送端。native/source.py、native/ingress.cpp 和根目录的 Python 模块用于兼容对象源及测试。早期 TCP 模块仅用于兼容代码和测试。Windows x64 Python 开发环境安装 requirements.txt 和 PyInstaller 后，可用 native\build_source.cmd 构建对象源。自行构建的摘要可能不同。Python 测试命令为 python -B -m unittest discover -q。
