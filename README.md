@@ -4,7 +4,9 @@
 
 **[下载 Windows x64 发送端](https://github.com/Tianyulife/OmniStage/releases/latest/download/OmniStage-Compat2-x64.zip)** · [Release 和 SHA-256](https://github.com/Tianyulife/OmniStage/releases) · [Mac 接入说明](MAC-L2-接入说明.md)
 
-> 播放需另备兼容 OST-L2/1 的 Mac 空间音频接收器。本仓库提供 Windows 发送端、C++ SDK 和 Mac 收包验证脚本，不含 Mac 播放应用。
+**[下载 Mac 接收端 v0.1.0](https://github.com/Tianyulife/OmniStage-Mac/releases/download/v0.1.0/OmniStage-Mac-0.1.0-arm64.dmg)** · [Mac 项目与最新版本](https://github.com/Tianyulife/OmniStage-Mac)
+
+Mac 端需要 Apple Silicon 和 macOS 14 或更高版本。打开 DMG，将应用拖入「应用程序」。该版本未经 Apple 公证，首次启动可能被系统拦截。仓库中的 Python 脚本仅验证收包，播放请使用 Mac 应用。
 
 ## 准备设备
 
