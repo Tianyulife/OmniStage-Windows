@@ -27,8 +27,8 @@ if($engine -ne '8c5d9f97de8554526293bb8f816ca01cff0ee3734313acd0e6cc0af15b48dafc
 $info=[ordered]@{version=$Version;source_commit=$commit;source_url="https://github.com/Tianyulife/OmniStage-Windows/tree/v$Version";architecture='windows-x86_64';frida='17.31.0';capture_abi=2;audioeng_version='10.0.26100.10248';audioeng_sha256=$engine;sha256=$hashes}
 $info | ConvertTo-Json -Depth 5 | Set-Content -LiteralPath (Join-Path $output 'BUILD-INFO.json') -Encoding utf8NoBOM
 Copy-Item -LiteralPath (Join-Path $output 'BUILD-INFO.json') -Destination $runtime
-Copy-Item -LiteralPath (Join-Path $taskRoot 'docs/使用说明.md') -Destination (Join-Path $output '使用说明.md')
-Copy-Item -LiteralPath (Join-Path $output '使用说明.md') -Destination $runtime
+Copy-Item -LiteralPath (Join-Path $taskRoot 'docs/使用说明.md') -Destination (Join-Path $output 'USAGE.zh-CN.md')
+Copy-Item -LiteralPath (Join-Path $output 'USAGE.zh-CN.md') -Destination (Join-Path $runtime '使用说明.md')
 Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'PERFORMANCE.md') -Destination $runtime
 Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'THIRD-PARTY.md') -Destination $runtime
 Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'licenses') -Destination $runtime -Recurse
@@ -56,7 +56,7 @@ foreach($name in $archives.Keys){
     if(Test-Path -LiteralPath $zip){throw "Archive exists: $zip"}
     [IO.Compression.ZipFile]::CreateFromDirectory($archives[$name],$zip,[IO.Compression.CompressionLevel]::Optimal,$false)
 }
-$sums=foreach($name in @('OmniStage-Gum-x64.zip','OmniStage-Gum-Relink-x64.zip','使用说明.md','BUILD-INFO.json')){
+$sums=foreach($name in @('OmniStage-Gum-x64.zip','OmniStage-Gum-Relink-x64.zip','USAGE.zh-CN.md','BUILD-INFO.json')){
     $hash=(Get-FileHash -LiteralPath (Join-Path $output $name) -Algorithm SHA256).Hash.ToLowerInvariant()
     "$hash  $name"
 }
