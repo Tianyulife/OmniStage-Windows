@@ -85,9 +85,25 @@ struct Hash{
     string finish(){return hexstr(digest());}
 };
 inline uint32_t crc(Bytes b){
-    static constexpr auto t=[](){array<uint32_t,256>a{};for(unsigned i=0;i<256;i++){
-        auto x=i;for(int j=0;j<8;j++)x=x&1?(x>>1)^0xedb88320u:x>>1;a[i]=x;}return a;}();
-    uint32_t x=~0u; for(B v:b)x=(x>>8)^t[(x^v)&255];return ~x;
+    // IEEE CRC-32, slicing by eight. x64 permits unaligned memcpy loads.
+    static constexpr auto t=[](){array<array<uint32_t,256>,8>a{};
+        for(unsigned i=0;i<256;i++){
+            auto x=i;for(int j=0;j<8;j++)x=x&1?(x>>1)^0xedb88320u:x>>1;a[0][i]=x;
+        }
+        for(unsigned n=1;n<8;n++)for(unsigned i=0;i<256;i++){
+            auto x=a[n-1][i];a[n][i]=(x>>8)^a[0][x&255];
+        }
+        return a;
+    }();
+    uint32_t x=~0u;const B* p=b.data();size_t n=b.size();
+    while(n>=8){
+        U v;memcpy(&v,p,8);v^=x;
+        x=t[7][v&255]^t[6][(v>>8)&255]^t[5][(v>>16)&255]^t[4][(v>>24)&255]^
+          t[3][(v>>32)&255]^t[2][(v>>40)&255]^t[1][(v>>48)&255]^t[0][v>>56];
+        p+=8;n-=8;
+    }
+    while(n--){x=(x>>8)^t[0][(x^*p++)&255];}
+    return ~x;
 }
 inline U get(const B* p,int n){U v=0;while(n--)v=v*256+*p++;return v;}
 inline void put(B*p,U v,int n){while(n){p[--n]=B(v);v>>=8;}}

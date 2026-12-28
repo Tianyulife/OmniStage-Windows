@@ -2,6 +2,7 @@
 
 ## 选择程序
 
+- `dist/ost/Gum-Optimized/OST-Gum.exe` 是 v1.1.0 的 C++ / Frida Gum 原生采集版，配套原生 EXE 和 DLL，不依赖 Python 或 JavaScript。已完成本机 Windows → Mac 实际传输与 PCM 统计；构建、验证范围和引擎绑定见 [原生采集说明](gum/README.md)，操作步骤见 [使用说明](../docs/使用说明.md)。
 - 现有游戏（鸣潮、GTA 等）双击 OST-Compat.exe，旁边保留已校验的 OST-ObjectSource.exe。对象源仍内置 Python 和 Frida，无需安装 Python。发送端用 C++。关闭游戏对象模式后不加载对象源。
 - OST-Native.exe 是独立 C++ 程序，构建和运行不需要 Python。自动采集默认 Windows 设备的 WASAPI PCM。独立对象只来自主动接入 SDK 的程序。现有游戏没有接入这个接口，无法直接得到它们的独立对象。
 - 两版保持 OST-L2/1 和 OST/2 数据格式，使用已安装的 Npcap 和直连雷电网卡。本次发行包仅包含游戏兼容版和配套对象源。

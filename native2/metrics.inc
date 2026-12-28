@@ -1,4 +1,4 @@
-    WindowStats ipc,queue,render,objectSend;
+    WindowStats ipc,queue,dispatch,render,objectSend;
     WindowStats prepare,write;
     atomic<U> fallbackCount{0},pcmHigh{0},expired{0},overBudget{0},sourceExit{0},capacity{0};
     atomic<U> rejected{0},badClock{0},lastPeer{0},lastObject{0},high{0};
@@ -12,10 +12,13 @@
         if(b.captured>t||b.qpc>b.captured){badClock++;return;}
         render.add(ns(b.captured)-ns(b.qpc));
         ipc.add(ns(t)-ns(b.captured));
-#ifdef OST_PURE
+#if defined(OST_PURE) || defined(OST_GUM)
         rejected=ring.rejected.load();
         auto commit=ring.published[tail&15];
-        if(commit>=b.captured&&commit<=t)queue.add(ns(t)-ns(commit));
+        if(commit>=b.captured&&commit<=t){
+            dispatch.add(ns(commit)-ns(b.captured));
+            queue.add(ns(t)-ns(commit));
+        }
 #endif
     }
     static filesystem::path folder(){
@@ -33,6 +36,7 @@
             result+=format(R"(,"{}":{{"samples":{},"p95":{},"max":{}}})",name,min<U>(stat.n.load(),4096),p,m);
         };
         append("capture_to_dequeue_ms",ipc);append("shared_queue_ms",queue);
+        append("capture_dispatch_ms",dispatch);
         append("render_pass_ms",render);append("object_render_to_send_ms",objectSend);
         append("encode_to_first_fragment_ms",prepare);append("fragment_send_ms",write);
         result+=format(R"(,"pcm_high_water":{},"pcm_fallbacks":{},"expired_before_send":{},"finished_over_budget":{},"source_exits":{},"capacity_skips":{})",

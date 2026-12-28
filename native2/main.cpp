@@ -179,6 +179,8 @@ struct Ui{
         adapter=add(w,L"COMBOBOX",L"",10,118,153,477,180,15,400,CBS_DROPDOWNLIST|WS_TABSTOP);
 #ifdef OST_PURE
         const auto label=L"原生对象输入 + PCM（需应用接入，普通游戏仅 PCM）";
+#elif defined(OST_GUM)
+        const auto label=L"游戏对象 + PCM（C++ / Frida Gum 原生采集）";
 #else
         const auto label=L"游戏对象 + PCM（兼容采集器，内含 Python）";
 #endif

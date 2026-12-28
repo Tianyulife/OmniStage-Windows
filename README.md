@@ -1,55 +1,67 @@
 # OmniStage Windows
 
-用雷电直连把 Windows 普通 PCM 和游戏空间音频对象发送给 Mac，在接收端完成空间渲染。支持 48 kHz Float32、声床、动态对象、位置和增益。
+通过雷电直连，将 Windows 普通 PCM 和游戏空间音频对象发送到 Mac，由 Mac 接收端完成渲染和播放。支持 48 kHz Float32、静态声床，以及动态对象的 PCM、位置、增益和生命周期。
 
-**[下载 Windows x64 发送端](https://github.com/Tianyulife/OmniStage-Windows/releases/latest/download/OmniStage-Compat2-x64.zip)** · [Release 和 SHA-256](https://github.com/Tianyulife/OmniStage-Windows/releases) · [Mac 接入说明](MAC-L2-接入说明.md)
+**[下载 Windows x64 全原生发送端](https://github.com/Tianyulife/OmniStage-Windows/releases/latest/download/OmniStage-Gum-x64.zip)** · [使用说明](docs/使用说明.md) · [Release 与 SHA-256](https://github.com/Tianyulife/OmniStage-Windows/releases/latest)
 
-**[下载 Mac 接收端 v0.1.0](https://github.com/Tianyulife/OmniStage-Mac/releases/download/v0.1.0/OmniStage-Mac-0.1.0-arm64.dmg)** · [Mac 项目与最新版本](https://github.com/Tianyulife/OmniStage-Mac)
+**[下载 Mac 接收端 v0.1.0](https://github.com/Tianyulife/OmniStage-Mac/releases/download/v0.1.0/OmniStage-Mac-0.1.0-arm64.dmg)** · [Mac 项目](https://github.com/Tianyulife/OmniStage-Mac)
 
-Mac 端需要 Apple Silicon 和 macOS 14 或更高版本。打开 DMG，将应用拖入「应用程序」。该版本未经 Apple 公证，首次启动可能被系统拦截。仓库中的 Python 脚本仅验证收包，播放请使用 Mac 应用。
+Mac 接收端需要 Apple Silicon、macOS 14 或更高版本，使用原来的 OST-L2/1 接收程序即可。该 Mac 版本未经 Apple 公证，首次启动可能被系统拦截。
+
+## v1.1.0 更新
+
+- 游戏对象采集改为 C++、frida-core 和 frida-gum，运行不需要 Python、JavaScript 或单独安装 Frida。
+- 采集线程使用事件唤醒与 MMCSS Audio 调度，增加队列空间通知、分段延迟统计和缓冲余量，优化元数据封装、内存复制与 CRC。
+- 保持 OST-L2/1、OST/2 和原 Mac 接收端兼容。普通 PCM 继续通过 WASAPI 采集。
+- 本机会话采样中，对象渲染开始到提交网卡的 P95 从约 16.15 ms 降到约 1.82–2.31 ms；这不是包含 Mac 缓冲与扬声器播放的端到端延迟，也不保证其他设备达到相同结果。[验证记录](native2/gum/PERFORMANCE.md)
 
 ## 准备设备
 
-- Windows x64 安装 [Npcap](https://npcap.com/)，默认播放设备支持 48 kHz Float32 共享模式。
-- 使用 Thunderbolt 线缆直连，确认两端出现雷电网络接口。普通 USB-C 充电线、Wi-Fi 和普通以太网不适用。
-- 游戏对象模式需要游戏和 Windows 空间音效支持。兼容采集器使用 Frida 读取 Windows 音频引擎中的对象，依赖匹配的系统版本。仅用于获授权的设备及音频，遵守游戏规则。
+- Windows x64，安装 [Npcap](https://npcap.com/)，默认播放设备支持 48 kHz Float32 共享模式。
+- 用支持雷电网络的 Thunderbolt 线缆直连两台电脑，确认两端出现可用的雷电网络接口。普通 USB-C 充电线、Wi-Fi 和普通以太网不适用本项目的发送模式。
+- 游戏对象模式需要游戏和 Windows 空间音效支持。**v1.1.0 预编译包绑定 `audioeng.dll` 10.0.26100.10248**，SHA-256 为 `8c5d9f97de8554526293bb8f816ca01cff0ee3734313acd0e6cc0af15b48dafc`。其他映像会拒绝采集对象；系统更新后需重新适配。普通 PCM 模式不需要这项对象引擎匹配。
+- 对象采集仅用于获授权的设备及音频，并遵守游戏规则。
 
 ## 第一次播放
 
-1. 解压 OmniStage-Compat2-x64.zip，保留两个 EXE 在同一目录。无需另装 Python。若 HDMI 设备无法解码输出格式，请先将显示器机身静音。
-2. 在 Windows 选择默认播放设备。需要游戏对象时打开受支持的空间音效。双击 OST-Compat.exe，核对管理员授权提示。程序自动监听，修改网卡或模式前先点「停止」，修改后点「开始监听」。
-3. 在 Mac 接收器选择对应雷电接口并连接。在 Windows 核对对方 MAC 地址，点「确认连接并发送」。无需设置 IP、端口或配对码。
-4. 低音量测试立体声，再进入游戏。发送滑块控制 Windows 主音量，显示实测 dB。首次沿用当前音量，以后记住滑块和独立静音。取消发送静音不会打开 HDMI。
-5. 点「停止」恢复设备原音量并保留静音。如需本机播放，先检查音量和输出格式，再手动解除静音。
+1. 完整解压 `OmniStage-Gum-x64.zip`。将 `OST-Gum.exe`、`OST-GumSource.exe` 和 `OST-Capture.dll` 保留在同一目录，不要与旧包混用。升级前先停止并退出旧发送端。
+2. 在 Windows 选择默认播放设备。需要游戏对象时开启受支持的空间音效。若 HDMI 设备不能解码当前输出格式，请保持显示器机身静音。
+3. 双击 `OST-Gum.exe`，核对管理员授权提示。选择雷电网卡，勾选“游戏对象 + PCM（C++ / Frida Gum 原生采集）”。程序自动监听；修改网卡或模式前先点“停止”，修改后再点“开始监听”。
+4. Mac 启动原来的接收程序，选择对应雷电接口并连接。Windows 核对对方 MAC 地址后点“确认连接并发送”。无需设置 IP、端口或配对码。
+5. 先低音量测试普通 PCM，再进入游戏。发送滑块控制 Windows 主音量，显示实测 dB；Mac 播放音量独立。发送静音只影响传输样本，不会解除 HDMI 静音。
+6. 停止后恢复 Windows 设备原音量并保持静音。如需本机播放，先检查音量和输出格式，再手动解除静音。
 
 ## 排查问题
 
 | 现象 | 检查项 |
 |---|---|
-| 等待 Mac 连接 | 核对雷电网络驱动、Npcap 和两端接口。旧 TCP 接收器无法连接。 |
-| 已连接但无声 | 检查发送静音、滑块、Mac 接收器和输出设备音量。关闭游戏对象模式测试 PCM。 |
-| 对象源不匹配 | 使用同一发行包内的两个 EXE。系统更新可能影响兼容性。 |
-| 延迟或断开 | 查看 %LOCALAPPDATA%\SpatialObjectSender\Native2 下的 native.status.json 与 disconnect.jsonl。界面延迟不含 Mac 播放缓冲。 |
+| 等待 Mac 连接 | 核对雷电网络接口、Npcap 和 Mac 接收程序。早期 TCP 接收器无法连接。 |
+| 已连接但无声 | 检查发送静音、滑块和 Mac 输出。关闭游戏对象模式可单独测试 PCM。 |
+| 对象源不匹配或已退出 | 三个文件须来自同一发行包；核对 audioeng.dll 版本、空间音效和管理员权限。退出后通常回退 PCM，恢复对象需停止并重新监听。 |
+| LFE 一直无声 | 发送端支持独立 LFE（类型 16），但只发送原有内容，不自动从其他声道提取低频。源 LFE 为零时，Mac 的独立 LFE 无声是正常情况。低音炮的分频和低音管理在接收端或播放设备设置。 |
+| 延迟或断开 | 查看 `%LOCALAPPDATA%\SpatialObjectSender\Native2` 内的 `native.status.json`、`native-gum-source.log` 和 `disconnect.jsonl`。Windows 延迟统计不含 Mac 播放缓冲。 |
 
-## 传输和隐私
+## 传输与隐私
 
-OST-L2/1 使用原始以太网帧，EtherType 0x88B5，载荷为 OST/2。Float32 样本不压缩，静音时发送零样本。协议没有加密、密码认证或音频重传，仅在可信设备间直连使用。发送内容可能包含系统提示音及其他应用的声音。
+OST-L2/1 使用原始以太网帧，EtherType 0x88B5，载荷为 OST/2。Float32 样本不压缩，发送静音时使用零样本。协议没有加密、密码认证或音频重传，仅在可信设备间直连使用。发送内容可能包含系统提示音及其他应用声音。
 
-## 开发
+## 开发与历史版本
 
-在 Visual Studio x64 开发者命令提示符中使用 MSVC C++20 和 Windows SDK，进入仓库根目录。
+新采集版需要 PowerShell 7、MSVC x64 C++20 和 Windows SDK。在仓库根目录执行：
 
-~~~bat
-native2\build.cmd
-dist\ost\Native2\OST-Native.exe --preflight
-~~~
+```powershell
+pwsh -NoProfile -File native2/gum/setup.ps1
+native2\gum\build.cmd
+dist\ost\Gum-Optimized\OST-GumSource.exe --preflight
+```
 
-OST-Native.exe 可独立发送 PCM，支持应用主动提交对象。OST-Compat.exe 游戏模式另需将对应 Release 的 OST-ObjectSource.exe 放在同一目录，程序会核对 SHA-256。自检报告在 diagnostics\native。
+setup 下载并校验固定版本 Frida 17.31.0 官方 devkit。构建会执行原生 Hook、事件唤醒、并发、CRC 兼容性与独立进程注入测试；产物位于 `dist/ost/Gum-Optimized`。`--preflight` 只校验对象引擎和 DLL，不安装 Hook。[构建与采集限制](native2/gum/README.md)
 
-- [发送端设计、性能指标与故障恢复](native2/README.md)
-- [下载 C++ SDK 与原生发送端](https://github.com/Tianyulife/OmniStage-Windows/releases/latest/download/OST-Scene-SDK-x64.zip) · [SDK 用法](docs/SDK.md)
-- [Mac 收包、重组和验证](MAC-L2-接入说明.md)
+- [发送端设计、性能指标和故障恢复](native2/README.md)
+- [Mac 收包协议与验证](MAC-L2-接入说明.md)
+- [C++ SDK 文档](docs/SDK.md) · [v1.0.0 SDK 下载](https://github.com/Tianyulife/OmniStage-Windows/releases/download/v1.0.0/OST-Scene-SDK-x64.zip)
+- [v1.0.0 Python / Frida 兼容版](https://github.com/Tianyulife/OmniStage-Windows/releases/download/v1.0.0/OmniStage-Compat2-x64.zip)
 
-native2 是当前 Windows C++ 发送端。native/source.py、native/ingress.cpp 和根目录的 Python 模块用于兼容对象源及测试。早期 TCP 模块仅用于兼容代码和测试。Windows x64 Python 开发环境安装 requirements.txt 和 PyInstaller 后，可用 native\build_source.cmd 构建对象源。自行构建的摘要可能不同。Python 测试命令为 python -B -m unittest discover -q。
+`native2/build.cmd` 仍可构建 `OST-Native.exe`（WASAPI PCM 与应用主动提交对象）和旧兼容发送端。`native/source.py`、`native/ingress.cpp` 与根目录 Python 模块保留用于旧对象源及测试。Windows Python 开发环境安装 `requirements.txt` 后，可运行 `python -B -m unittest discover -q`。
 
-兼容包使用 [Python](https://www.python.org/psf/license/)、[Frida](https://github.com/frida/frida)、[frida-python](https://github.com/frida/frida-python)、[zeroconf](https://github.com/python-zeroconf/python-zeroconf)、[ifaddr](https://github.com/ifaddr/ifaddr) 和 [PyInstaller](https://github.com/pyinstaller/pyinstaller)，第三方许可见各上游项目。Npcap 需单独安装。
+新版使用 Frida 官方 core/gum devkit，发行包附第三方许可和来源说明；开发者可下载同一 Release 的重链接材料包。Npcap 单独安装，不随包分发。

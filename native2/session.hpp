@@ -13,19 +13,37 @@ struct Game{
 };
 constexpr auto gameMode="publisher";
 #else
+#ifdef OST_GUM
+constexpr auto gameMode="gum";
+#include "gum_source_hash.hpp"
+#else
 constexpr auto gameMode="compat";
 #include "source_hash.hpp"
-static_assert(sizeof(Block)==527408 && sizeof(Ring)==128+16*sizeof(Block));
+#endif
+static_assert(sizeof(Block)==527408);
+#ifndef OST_GUM
+static_assert(sizeof(Ring)==128+16*sizeof(Block));
+#endif
 struct Game{
     wstring base=L"Local\\OST.Audio."+wide(hexstr(uuid()));
     Shared map{base.c_str()};
     Handle wake{CreateEventW(nullptr,FALSE,FALSE,(base+L".data").c_str())};
     Handle stop{CreateEventW(nullptr,TRUE,FALSE,(base+L".stop").c_str())};
+#ifdef OST_GUM
+    Handle space{CreateEventW(nullptr,FALSE,FALSE,(base+L".space").c_str())};
+#endif
     Handle child;
     Game(){
+#ifdef OST_GUM
+        require(space,"Object queue space event");
+#endif
         wchar_t exe[32768];GetModuleFileNameW(nullptr,exe,32768);
+#ifdef OST_GUM
+        auto source=filesystem::path(exe).parent_path()/L"OST-GumSource.exe";
+#else
         auto source=filesystem::path(exe).parent_path()/L"OST-ObjectSource.exe";
-        require(filesystem::is_regular_file(source)&&wake&&stop,"OST-ObjectSource.exe missing");
+#endif
+        require(filesystem::is_regular_file(source)&&wake&&stop,"Object source executable missing");
         Handle image(CreateFileW(source.c_str(),GENERIC_READ,FILE_SHARE_READ,nullptr,OPEN_EXISTING,FILE_ATTRIBUTE_NORMAL,nullptr));
         require(image.h!=INVALID_HANDLE_VALUE,"Cannot open object source");
         Hash hash;array<B,65536> part;DWORD n;
@@ -170,6 +188,9 @@ struct Controller{
                     }
                 }
                 pending=ring.peek()!=nullptr;
+#ifdef OST_GUM
+                SetEvent(game->space);
+#endif
             }
             auto& bed=loop.ring;
             auto depth=bed.head.load(memory_order_acquire)-bed.tail.load(memory_order_relaxed);

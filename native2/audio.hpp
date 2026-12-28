@@ -18,7 +18,7 @@ struct alignas(64) Ring {
     alignas(64) atomic<uint32_t> head{0};
     alignas(64) atomic<uint32_t> tail{0};
     alignas(64) Block slots[16];
-#ifdef OST_PURE
+#if defined(OST_PURE) || defined(OST_GUM)
     U published[16]{};
     atomic<U> rejected{0};
 #endif
@@ -78,13 +78,18 @@ struct Encoder{
             }
             if(f&2){s.gain=o.gain;s.volume=true;}
             if(f&4){s.x=o.x;s.y=o.y;s.z=o.z;s.pos=true;}
-            auto xyz=(s.pos&&o.type==1)?format("[{},{},{}]",s.x,s.y,s.z):"null";
             if(i)text+=',';
-            format_to(back_inserter(text),R"({{"source_host":"{}","source_id":{},"type":{},"flags":{},"xyz_update":{},"gain_update":{},"call_gain":{},"pcm_offset":{},"pcm_bytes":{},"pcm_null":{},"object_id":"{}","position":{},"position_known":{},"gain":{},"gain_known":{},"effective_gain":{},"end_after_block":{}}})",
-                o.host,o.source,o.type,f,(f&4)?format("[{},{},{}]",o.x,o.y,o.z):"null",
-                (f&2)?format("{}",o.gain):"null",o.call,i*b.frames*4,b.frames*4,o.empty!=0,s.id,xyz,
-                s.pos||o.type!=1,s.volume?format("{}",s.gain):"null",s.volume,
-                s.volume?format("{}",double(o.call)*s.gain):"null",bool(f&8));
+            format_to(back_inserter(text),R"({{"source_host":"{}","source_id":{},"type":{},"flags":{},"xyz_update":)",o.host,o.source,o.type,f);
+            if(f&4)format_to(back_inserter(text),"[{},{},{}]",o.x,o.y,o.z);else text+="null";
+            text+=",\"gain_update\":";
+            if(f&2)format_to(back_inserter(text),"{}",o.gain);else text+="null";
+            format_to(back_inserter(text),R"(,"call_gain":{},"pcm_offset":{},"pcm_bytes":{},"pcm_null":{},"object_id":"{}","position":)",o.call,i*b.frames*4,b.frames*4,o.empty!=0,s.id);
+            if(s.pos&&o.type==1)format_to(back_inserter(text),"[{},{},{}]",s.x,s.y,s.z);else text+="null";
+            format_to(back_inserter(text),R"(,"position_known":{},"gain":)",s.pos||o.type!=1);
+            if(s.volume)format_to(back_inserter(text),"{}",s.gain);else text+="null";
+            format_to(back_inserter(text),R"(,"gain_known":{},"effective_gain":)",s.volume);
+            if(s.volume)format_to(back_inserter(text),"{}",double(o.call)*s.gain);else text+="null";
+            format_to(back_inserter(text),R"(,"end_after_block":{}}})",bool(f&8));
             if(f&8){event("object_end",s.id,"source_end");cache.erase(key);}
         }
         text+="],\"events\":[";text+=events;text+="]}";
