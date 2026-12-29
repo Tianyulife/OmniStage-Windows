@@ -1,3 +1,0 @@
-frida==17.31.0
-zeroconf==0.154.0
-ifaddr==0.2.0

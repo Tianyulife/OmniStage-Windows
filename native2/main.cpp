@@ -225,7 +225,9 @@ struct Ui{
     void poll(HWND w){
         if(now()>=nextLevel||(ctl&&ctl->finished))refreshLevel();
         if(!ctl)return;
-        {lock_guard g(ctl->lock);SetWindowText(state,ctl->state.c_str());SetWindowText(detail,ctl->info.c_str());}
+        wstring title,description;
+        {lock_guard g(ctl->lock);title=ctl->state;description=ctl->info;}
+        SetWindowText(state,title.c_str());SetWindowText(detail,description.c_str());
         EnableWindow(approve,ctl->connected&&!closing);
         if(ctl->meter.n||ctl->finished){
             ctl->meter.save();

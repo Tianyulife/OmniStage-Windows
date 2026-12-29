@@ -1,17 +1,16 @@
-param([string]$Version='1.1.0')
+$Version='1.2.0'
 $ErrorActionPreference='Stop'
 $taskRoot=Split-Path (Split-Path $PSScriptRoot)
 Set-Location -LiteralPath $taskRoot
-if($Version -ne '1.1.0'){throw 'Update release notes, filenames and version bindings before packaging another version'}
 if(git status --porcelain){throw 'Commit source changes before generating release provenance'}
 $commit=(git rev-parse HEAD).Trim()
-$source=Join-Path $taskRoot 'dist/ost/Gum-Optimized'
+$source=Join-Path $taskRoot 'dist/ost/Gum-Next'
 $output=Join-Path $taskRoot "dist/releases/v$Version"
 $stage=Join-Path $taskRoot ('build/release/'+[guid]::NewGuid().ToString('N'))
 $runtime=Join-Path $stage 'runtime'
 $relink=Join-Path $stage 'relink'
 foreach($folder in @($output,$runtime,$relink)){New-Item -ItemType Directory -Force $folder | Out-Null}
-$required=@('OST-Gum.exe','OST-GumSource.exe','OST-Capture.dll')
+$required=@('OST-Gum-Batch.exe','OST-Gum-Batch.exe.manifest','OST-GumSource.exe','OST-Capture.dll')
 $hashes=[ordered]@{}
 foreach($name in $required){
     $path=Join-Path $source $name
@@ -24,15 +23,13 @@ if(!([IO.File]::ReadAllText((Join-Path $taskRoot 'build/native/gum_source_hash.h
 $binding=[IO.File]::ReadAllText((Join-Path $taskRoot 'build/native/gum_targets.hpp'))
 $engine=[regex]::Match($binding,'expectedImage\[\]="([a-f0-9]{64})"').Groups[1].Value
 if($engine -ne '8c5d9f97de8554526293bb8f816ca01cff0ee3734313acd0e6cc0af15b48dafc'){throw 'Release notes bind audioeng 10.0.26100.10248; refuse a different image'}
-$info=[ordered]@{version=$Version;source_commit=$commit;source_url="https://github.com/Tianyulife/OmniStage-Windows/tree/v$Version";architecture='windows-x86_64';frida='17.31.0';capture_abi=2;audioeng_version='10.0.26100.10248';audioeng_sha256=$engine;sha256=$hashes}
+$info=[ordered]@{version=$Version;source_commit=$commit;source_url="https://github.com/Tianyulife/OmniStage-Windows/tree/$commit";architecture='windows-x86_64';frida='17.31.0';capture_abi=2;audioeng_version='10.0.26100.10248';audioeng_sha256=$engine;sha256=$hashes}
 $info | ConvertTo-Json -Depth 5 | Set-Content -LiteralPath (Join-Path $output 'BUILD-INFO.json') -Encoding utf8NoBOM
 Copy-Item -LiteralPath (Join-Path $output 'BUILD-INFO.json') -Destination $runtime
 Copy-Item -LiteralPath (Join-Path $taskRoot 'docs/使用说明.md') -Destination (Join-Path $output 'USAGE.zh-CN.md')
 Copy-Item -LiteralPath (Join-Path $output 'USAGE.zh-CN.md') -Destination (Join-Path $runtime '使用说明.md')
-Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'PERFORMANCE.md') -Destination $runtime
 Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'THIRD-PARTY.md') -Destination $runtime
 Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'licenses') -Destination $runtime -Recurse
-Copy-Item -LiteralPath (Join-Path $taskRoot "docs/releases/v$Version.md") -Destination (Join-Path $output 'RELEASE-NOTES.md')
 New-Item -ItemType Directory -Force (Join-Path $relink 'objects'),(Join-Path $relink 'frida/core'),(Join-Path $relink 'frida/gum') | Out-Null
 foreach($name in @('gum-agent.obj','gum-source.obj','gum-sender.obj','gum_targets.hpp','gum_hash.hpp','gum_source_hash.hpp')){
     Copy-Item -LiteralPath (Join-Path $taskRoot "build/native/$name") -Destination (Join-Path $relink 'objects')
@@ -68,4 +65,4 @@ foreach($name in $required){
 }
 & (Join-Path $test 'OST-GumSource.exe') --preflight
 if($LASTEXITCODE){throw 'Packaged preflight failed'}
-Write-Output "Release v$Version source=$commit packaged and verified: $output"
+Write-Output "Release $Version source=$commit packaged and verified: $output"

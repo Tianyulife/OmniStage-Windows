@@ -1,5 +1,10 @@
     WindowStats ipc,queue,dispatch,render,objectSend;
     WindowStats prepare,write;
+    atomic<U> expiredPcm{0},expiredObjects{0},expiredPreparing{0},driverMaxUs{0},batchCalls{0};
+    void driverTime(U start){
+        auto us=(now()-start)/1000;
+        if(us>driverMaxUs.load(memory_order_relaxed))driverMaxUs.store(us,memory_order_relaxed);
+    }
     atomic<U> fallbackCount{0},pcmHigh{0},expired{0},overBudget{0},sourceExit{0},capacity{0};
     atomic<U> rejected{0},badClock{0},lastPeer{0},lastObject{0},high{0};
     void dequeue(const Ring& ring,const Block& b){
@@ -37,6 +42,8 @@
         };
         append("capture_to_dequeue_ms",ipc);append("shared_queue_ms",queue);
         append("capture_dispatch_ms",dispatch);
+        result+=format(R"(,"expired_pcm":{},"expired_objects":{},"expired_during_prepare":{},"driver_call_max_us":{},"batch_calls":{})",
+            expiredPcm.load(),expiredObjects.load(),expiredPreparing.load(),driverMaxUs.load(),batchCalls.load());
         append("render_pass_ms",render);append("object_render_to_send_ms",objectSend);
         append("encode_to_first_fragment_ms",prepare);append("fragment_send_ms",write);
         result+=format(R"(,"pcm_high_water":{},"pcm_fallbacks":{},"expired_before_send":{},"finished_over_budget":{},"source_exits":{},"capacity_skips":{})",

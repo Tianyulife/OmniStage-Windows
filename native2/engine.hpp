@@ -171,7 +171,7 @@ struct Sender{
             if(!first){
                 // Wire now owns the complete payload. Release before the first driver call.
                 lease.release();first=now();
-                if(first>=deadline){meter.expired++;return false;}
+                if(first>=deadline){meter.expired++;meter.expiredPreparing++;return false;}
                 meter.prepare.add(first-arrived);
             }
             return emit(frame);

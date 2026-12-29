@@ -51,5 +51,5 @@
         const auto start=ns(b.qpc);
         const auto count=b.count;
         const U deadline=min(ns(b.captured)+50000000,ns(b.qpc)+250000000);
-        if(arrived>=deadline){meter.expired++;meter.late++;return;}
+        if(arrived>=deadline){meter.expired++;meter.late++;(source==1?meter.expiredPcm:meter.expiredObjects)++;return;}
         if(!route(b,emit))return;

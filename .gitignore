@@ -25,3 +25,6 @@ __pycache__/
 /*.txt
 !/requirements.txt
 /.vs/
+
+# Local display override and device-specific backups
+/tools/device/Set-SamsungAtmosEdid.py

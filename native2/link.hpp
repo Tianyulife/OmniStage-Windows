@@ -21,7 +21,27 @@ struct Packet{HANDLE event;OVERLAPPED ov;void* buffer;ULONG len,received;B compl
 static_assert(offsetof(Packet,received)==52);
 struct Ins{unsigned short code;B t,f;unsigned k;};
 struct Filter{UINT len; Ins* code;};
+#ifdef OST_BATCH
+// Npcap send queue: Windows timeval, captured length, original length, frame.
+struct PacketBatch {
+    vector<B> buffer=vector<B>(32*1530);
+    unsigned used=0;
+    template<class F>bool append(Bytes frame,F flush){
+        require(frame.size()>=70&&frame.size()<=1514,"Batch frame size");
+        uint32_t len=uint32_t(frame.size());
+        uint32_t header[4]={0,0,len,len};
+        auto p=buffer.data()+used;
+        memcpy(p,header,16);memcpy(p+16,frame.data(),len);used+=16+len;
+        if(used+1530<=buffer.size()&&get(frame.data()+58,2)+1<get(frame.data()+60,2))return true;
+        return flush(buffer.data(),exchange(used,0u));
+    }
+};
+#endif
 struct Pcap{
+#ifdef OST_BATCH
+    PacketBatch batch;
+    ULONG (*sendMany)(void*,B*,ULONG,B)=nullptr;
+#endif
     HMODULE lib=nullptr;
     void* rx=nullptr;void* tx=nullptr;Packet* in=nullptr;Packet* out=nullptr;
     HANDLE event=nullptr;
@@ -44,6 +64,9 @@ struct Pcap{
             if(lib)break;
         }
         require(lib!=nullptr,"Npcap Packet.dll");
+#ifdef OST_BATCH
+        sendMany=reinterpret_cast<decltype(sendMany)>(GetProcAddress(lib,"PacketSendPackets"));
+#endif
         auto open=fn<Open>("PacketOpenAdapter");close=fn<Close>("PacketCloseAdapter");
         auto alloc=fn<Alloc>("PacketAllocatePacket");freePacket=fn<Free>("PacketFreePacket");
         init=fn<Init>("PacketInitPacket");send=fn<Io>("PacketSendPacket");receive=fn<Io>("PacketReceivePacket");

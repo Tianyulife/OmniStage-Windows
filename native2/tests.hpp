@@ -52,6 +52,29 @@ static void volumeTest(ostream& log){
     log<<"Volume: slider, persistence, silence, mute guard, switching, disconnect, unplug and unity OK\n";
 }
 static void recoveryTest(ostream& log){
+#ifdef OST_BATCH
+    {
+        PacketBatch batch;
+        vector<B> payload(1444*70+3,0x51),rebuilt;
+        unsigned calls=0,index=0;
+        frames(Link{},4,7,payload,[&](Bytes frame){
+            return batch.append(frame,[&](B* p,unsigned size){
+                ++calls;
+                while(size){
+                    require(size>=86,"Batch header");
+                    uint32_t h[4];memcpy(h,p,16);
+                    require(!h[0]&&!h[1]&&h[2]==h[3]&&h[2]>=70&&h[2]<=size-16,"Batch lengths");
+                    auto f=p+16;
+                    require(get(f+58,2)==index++&&get(f+54,4)==crc(Bytes(f+70,h[2]-70)),"Batch order/CRC");
+                    rebuilt.insert(rebuilt.end(),f+70,f+h[2]);size-=16+h[2];p+=16+h[2];
+                }
+                return true;
+            });
+        });
+        require(!batch.used&&calls==3&&index==71&&rebuilt==payload,"Batch boundary");
+        log<<"71 fragments in 3 batches, order, CRC and payload OK\n";
+    }
+#endif
     Mac pc{2,3,4,5,6,7},mac{4,0,0,0,0,1};
     Session peer(pc);peer.link.dst=mac;peer.link.session=uuid();
     peer.started=true;peer.last=now()-500000000ULL;
@@ -88,7 +111,7 @@ static void recoveryTest(ostream& log){
     require(!pcmDue(*p,t+10000000,1)&&pcmDue(*p,t+30000000,3)&&pcmDue(*p,t,8),"PCM fallback bounds");
     require(!ring.reserve(),"Full ring");
     for(unsigned i=0;i<15;i++)sender.audio(*ring.peek(),discard,&ring);
-    require(meter->expired==15&&ring.peek()->quantum==15,"Stale backlog");
+    require(meter->expired==15&&meter->expiredObjects==15&&ring.peek()->quantum==15,"Stale backlog");
     Hash expected;
     expected.add(Bytes((B*)ring.peek()->pcm,480*4));
     unsigned fragments=0,target=0;

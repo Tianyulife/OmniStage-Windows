@@ -121,7 +121,21 @@ struct Controller{
     void run(const Adapter& a,bool useGame){
         Apartment apt;Pcap p;p.start(a);
         Session session(a.mac);
-        auto emit=[&](Bytes frame){return p.write(frame);};
+        auto emit=[&](Bytes frame){
+#ifdef OST_BATCH
+            if(p.sendMany&&frame.size()>=70&&frame[19]==4&&get(frame.data()+60,2)>1){
+                return p.batch.append(frame,[&](B* buf,unsigned len){
+                    auto start=now();
+                    auto sent=p.sendMany(p.tx,buf,len,0);
+                    meter.driverTime(start);meter.batchCalls++;
+                    require(sent==len,"Incomplete Npcap batch");
+                    return true;
+                });
+            }
+#endif
+            auto start=now();
+            bool ok=p.write(frame);meter.driverTime(start);return ok;
+        };
         auto recv=[&]{p.drain([&](Bytes packet){session.handle(packet,emit);});};
         phase="discovery";
         set(L"等待 Mac 连接",L"仅 Thunderbolt  ·  OST-L2/1");
@@ -168,6 +182,7 @@ struct Controller{
             if(loop.failed)throw runtime_error("Default audio device unavailable (48 kHz Float32)");
             if(game){
                 Ring& ring=*game->map.data;
+                auto previousTail=ring.tail.load(memory_order_relaxed);
                 for(int i=0;i<4;i++){
                     Block* b=ring.peek();if(!b)break;
                     require(b->stream&&b->stream<UINT32_MAX,"Stream identifier");
@@ -176,7 +191,7 @@ struct Controller{
                     meter.dequeue(ring,*b);
                     verifyBlock(*b);
                     if(now()>=ns(b->captured)+50000000ULL){
-                        meter.expired++;meter.late++;ring.release();continue;
+                        meter.expired++;meter.expiredObjects++;meter.late++;ring.release();continue;
                     }
                     if(fallback){sender.retire(1,emit);fallback=false;pcmStart=pcmQ=0;}
                     lastGame=now();mixer.mix(*b);sender.audio(*b,emit,&ring);
@@ -189,7 +204,7 @@ struct Controller{
                 }
                 pending=ring.peek()!=nullptr;
 #ifdef OST_GUM
-                SetEvent(game->space);
+                if(ring.tail.load(memory_order_relaxed)!=previousTail)SetEvent(game->space);
 #endif
             }
             auto& bed=loop.ring;
