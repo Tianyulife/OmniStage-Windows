@@ -2,7 +2,7 @@
 
 通过 Thunderbolt 直连，把 Windows 的 PCM 音频和游戏空间对象实时发送给 Mac。Windows 端使用原生 C++ 采集与 Npcap 批量发送，运行时无需 Python。
 
-**[下载 Windows x64 运行包](https://github.com/Tianyulife/OmniStage-Windows/releases/download/v1.2.0/OmniStage-Gum-x64.zip)** · [安装与使用](docs/使用说明.md) · [发布说明与校验文件](https://github.com/Tianyulife/OmniStage-Windows/releases/tag/v1.2.0) · [Mac v0.2.0 下载与说明](https://github.com/Tianyulife/OmniStage-Mac#安装与连接)
+**[下载 Windows x64 运行包](https://github.com/Tianyulife/OmniStage-Windows/releases/download/v1.2.0/OmniStage-Gum-x64.zip)** · [安装与使用](docs/使用说明.md) · [发布说明与校验文件](https://github.com/Tianyulife/OmniStage-Windows/releases/tag/v1.2.0) · [Mac v0.3.0 下载与说明](https://github.com/Tianyulife/OmniStage-Mac#安装与连接)
 
 ## 快速连接
 
