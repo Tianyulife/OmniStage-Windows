@@ -1,4 +1,4 @@
-$Version='1.2.0'
+$Version='1.3.0'
 $ErrorActionPreference='Stop'
 $taskRoot=Split-Path (Split-Path $PSScriptRoot)
 Set-Location -LiteralPath $taskRoot
@@ -24,7 +24,7 @@ if(!([IO.File]::ReadAllText((Join-Path $taskRoot 'build/native/gum_source_hash.h
 $binding=[IO.File]::ReadAllText((Join-Path $taskRoot 'build/native/gum_targets.hpp'))
 $engine=[regex]::Match($binding,'expectedImage\[\]="([a-f0-9]{64})"').Groups[1].Value
 if($engine -ne '8c5d9f97de8554526293bb8f816ca01cff0ee3734313acd0e6cc0af15b48dafc'){throw 'Release notes bind audioeng 10.0.26100.10248; refuse a different image'}
-$info=[ordered]@{version=$Version;source_commit=$commit;source_url="https://github.com/Tianyulife/OmniStage-Windows/tree/$commit";architecture='windows-x86_64';frida='17.31.0';capture_abi=3;audioeng_version='10.0.26100.10248';audioeng_sha256=$engine;sha256=$hashes}
+$info=[ordered]@{version=$Version;source_commit=$commit;source_url="https://github.com/Tianyulife/OmniStage-Windows/tree/$commit";architecture='windows-x86_64';frida='17.31.0';capture_abi=3;pcm_capture='audiodg-pre-limiter';pcm_bootstrap='wasapi-loopback';wire_protocol='OST-L2/1';independent_pcm_stream=1;audioeng_version='10.0.26100.10248';audioeng_sha256=$engine;sha256=$hashes}
 $info | ConvertTo-Json -Depth 5 | Set-Content -LiteralPath (Join-Path $output 'BUILD-INFO.json') -Encoding utf8NoBOM
 Copy-Item -LiteralPath (Join-Path $output 'BUILD-INFO.json') -Destination $runtime
 Copy-Item -LiteralPath (Join-Path $taskRoot 'docs/使用说明.md') -Destination (Join-Path $output 'USAGE.zh-CN.md')
