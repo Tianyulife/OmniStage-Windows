@@ -22,6 +22,12 @@ struct alignas(64) Ring {
     U published[16]{};
     atomic<U> rejected{0};
 #endif
+#ifdef OST_GUM
+    // Written before injection. Target is selected by matching this endpoint's
+    // loopback during bootstrap; zero permits bounded candidate discovery.
+    uint32_t pcmChannels=0,pcmTypes[8]{},captureObjects=1;
+    atomic<U> pcmTarget{0};
+#endif
     Block* reserve(){
         auto h=head.load(memory_order_relaxed);
         if(h-tail.load(memory_order_acquire)>=16)return nullptr;
@@ -131,6 +137,7 @@ struct Device {
     Event event;
     wstring id,name;
     vector<unsigned> types;
+    UINT32 minFrames=0,periodFrames=0;
     bool running=false;
     static ComPtr<IMMDevice> current(){
         ComPtr<IMMDeviceEnumerator> e;
@@ -166,7 +173,29 @@ struct Device {
         }
         require(floating&&fmt->wBitsPerSample==32&&fmt->nSamplesPerSec==48000&&fmt->nBlockAlign==fmt->nChannels*4,"Requires 48 kHz Float32");
         types=layout(fmt->nChannels,mask);
-        check(audio->Initialize(AUDCLNT_SHAREMODE_SHARED,AUDCLNT_STREAMFLAGS_LOOPBACK|AUDCLNT_STREAMFLAGS_EVENTCALLBACK,1000000,0,fmt,nullptr));
+        constexpr DWORD flags=AUDCLNT_STREAMFLAGS_LOOPBACK|AUDCLNT_STREAMFLAGS_EVENTCALLBACK;
+        // Request a supported ~5 ms shared period. Do not force a format or
+        // period lock on other clients. Some HDMI drivers only allow 480 frames.
+        ComPtr<IAudioClient3> client;
+        UINT32 normal=0,step=0,maximum=0;
+        bool initialized=false;
+        if(SUCCEEDED(audio.As(&client)) &&
+           SUCCEEDED(client->GetSharedModeEnginePeriod(fmt,&normal,&step,&minFrames,&maximum)) && step){
+            UINT32 requested=max(minFrames,((240u+step-1)/step)*step);
+            if(requested<normal && requested<=maximum){
+                initialized=SUCCEEDED(client->InitializeSharedAudioStream(flags,requested,fmt,nullptr));
+                if(!initialized){
+                    client.Reset();audio.Reset();
+                    check(dev->Activate(__uuidof(IAudioClient),CLSCTX_ALL,nullptr,(void**)audio.GetAddressOf()));
+                }
+            }
+        }
+        if(!initialized)check(audio->Initialize(AUDCLNT_SHAREMODE_SHARED,flags,1000000,0,fmt,nullptr));
+        if(client || SUCCEEDED(audio.As(&client))){
+            WAVEFORMATEX* currentFmt=nullptr;
+            client->GetCurrentSharedModeEnginePeriod(&currentFmt,&periodFrames);
+            CoTaskMemFree(currentFmt);
+        }
         check(audio->SetEventHandle(event));
         check(audio->GetService(IID_PPV_ARGS(&capture)));
         if(silence){
@@ -176,9 +205,13 @@ struct Device {
         check(audio->Start());running=true;
     }
     ~Device(){if(running)audio->Stop();}
+    void stopCapture(){
+        if(running){check(audio->Stop());running=false;}
+        capture.Reset();audio.Reset();
+    }
     template<class F>void drain(F submit){
         for(int batch=0;batch<24;batch++){
-            UINT32 n;check(capture->GetNextPacketSize(&n));if(!n)return;
+            UINT32 n=0; // GetBuffer reports AUDCLNT_S_BUFFER_EMPTY without a separate query.
             BYTE* p=nullptr;DWORD flags;UINT64 q;
             HRESULT hr=capture->GetBuffer(&p,&n,&flags,nullptr,&q);
             if(hr==AUDCLNT_S_BUFFER_EMPTY)return;check(hr);

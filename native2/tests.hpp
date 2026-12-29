@@ -107,8 +107,6 @@ static void recoveryTest(ostream& log){
         b->pcm[0]=0x80000000;
         ring.commit();
     }
-    auto p=ring.peek();auto t=ns(p->captured);
-    require(!pcmDue(*p,t+10000000,1)&&pcmDue(*p,t+30000000,3)&&pcmDue(*p,t,8),"PCM fallback bounds");
     require(!ring.reserve(),"Full ring");
     for(unsigned i=0;i<15;i++)sender.audio(*ring.peek(),discard,&ring);
     require(meter->expired==15&&meter->expiredObjects==15&&ring.peek()->quantum==15,"Stale backlog");
@@ -136,23 +134,57 @@ static void recoveryTest(ostream& log){
     }
     require(meter->n==1001&&meter->late==15,"Recovery failed");
     log<<"16-slot backlog, 60 ms driver stall, payload hash, 1000 subsequent periods OK\n";
+    // Different frame sizes, a 25 ms clock offset and no active objects must
+    // never cause a PCM period to be dropped or replaced by an empty sender.
+    {
+        auto stats=make_unique<Meter>();
+        Sender dual(peer.link,*stats);
+        dual.open(discard);
+        Shared beds;
+        Hash want;
+        for(U i=0;i<1333;i++){
+            auto pcm=beds.data->reserve();
+            pcm->stream=1;pcm->frames=480;pcm->count=2;
+            pcm->quantum=i;pcm->frame=i*480;
+            pcm->captured=ticks();pcm->qpc=pcm->captured-hz/40;
+            for(unsigned c=0;c<2;c++)pcm->objects[c]={UINT64_MAX,c,2u<<c,2,0,0,0,0,1,1};
+            fill_n(pcm->pcm,960,0x3c000000u+unsigned(i));
+            want.add(Bytes((B*)pcm->pcm,960*4));
+            beds.data->commit();
+            auto blank=ring.reserve();
+            blank->stream=2;blank->frames=i%2?256:480;blank->count=0;
+            blank->qpc=blank->captured=ticks();
+            ring.commit();
+            dual.object(*blank,discard,ring);
+            dual.audio(*pcm,discard,beds.data);
+        }
+        require(stats->pcmPeriods==1333&&stats->emptyObjects==1333&&!stats->silentPcm&&
+                dual.wire.quanta==1333&&dual.wire.total.finish()==want.finish(),"Independent PCM payload");
+        log<<"1333 PCM blocks intact with 1333 empty object periods, SHA256 OK\n";
+    }
     auto pBed=ring.reserve();
     pBed->frames=480;pBed->count=1;pBed->stream=1;pBed->qpc=pBed->captured=ticks();
     ring.commit();
     auto obj=make_unique<Block>();
     obj->stream=2;obj->frames=480;obj->count=64;obj->qpc=obj->captured=pBed->qpc;
-    Mixer mixer(ring);
-    mixer.mix(*obj);
-    require(mixer.separate&&ring.peek()==pBed&&obj->count==64,"Overflow PCM lost");
-    ring.release();
-    obj->count=0;
-    for(U id=3;id<=10;++id){
+    pBed->frame=0;pBed->quantum=0;
+    sender.audio(*pBed,discard,&ring);
+    for(unsigned c=0;c<64;c++)obj->objects[c]={1,c,1,7,0,0,0,1,1,1};
+    sender.audio(*obj,discard);
+    require(meter->pcmPeriods==1&&sender.lanes[0].source==1&&sender.lanes[1].source==2,"Independent PCM lane");
+    auto empty=ring.reserve();
+    empty->stream=2;empty->frames=480;empty->count=0;empty->qpc=empty->captured=ticks();
+    ring.commit();
+    sender.object(*empty,discard,ring);
+    require(!ring.peek()&&meter->emptyObjects==1&&meter->n==1003,"Empty object leaked");
+    obj->count=1;
+    for(U id=3;id<=9;++id){
         obj->stream=id;obj->qpc=obj->captured=ticks();sender.audio(*obj,discard);
     }
     require(meter->capacity==1,"Stream overflow not isolated");
     sender.retire(2,discard);
     obj->qpc=obj->captured=ticks();sender.audio(*obj,discard);
-    require(meter->capacity==1&&meter->n==1009,"Lane recovery");
+    require(meter->capacity==1&&meter->n==1010,"Lane recovery");
     log<<"64 objects plus PCM and ninth-stream recovery OK\n";
 }
 static void lifecycleTest(const filesystem::path& folder,ostream& log){

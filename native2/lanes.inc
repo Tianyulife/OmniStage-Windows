@@ -10,11 +10,12 @@
         }
     }
     template<class F>bool route(Block& b,F emit){
-        size_t index=0;
+        const size_t first=b.stream==1?0:1; // Keep lane 1 available even if objects arrive first.
+        size_t index=first;
         while(index<lanes.size()&&lanes[index].source!=b.stream)++index;
         bool fresh=index==lanes.size();
         if(fresh){
-            index=0;
+            index=first;
             while(index<lanes.size()&&lanes[index].source)++index;
             if(index==lanes.size()){meter.capacity++;return false;}
         }
@@ -35,6 +36,16 @@
         s.nextFrame+=b.frames;
         return true;
     }
+    template<class F>void object(Block& b,F emit,Ring& ring){
+        verifyBlock(b);
+        if(!b.count){
+            meter.emptyObjects++;
+            ring.release();
+            return;
+        }
+        meter.dequeue(ring,b);
+        audio(b,emit,&ring);
+    }
     template<class F>void audio(Block& b,F emit,Ring* owner=nullptr){
         const U arrived=now();
         verifyBlock(b);
@@ -48,7 +59,7 @@
             }
             ~Lease(){release();}
         } lease{b,source,quantum,frame,owner};
-        const auto start=ns(b.qpc);
+        const auto start=ns(b.qpc),captured=ns(b.captured);
         const auto count=b.count;
         const U deadline=min(ns(b.captured)+50000000,ns(b.qpc)+250000000);
         if(arrived>=deadline){meter.expired++;meter.late++;(source==1?meter.expiredPcm:meter.expiredObjects)++;return;}

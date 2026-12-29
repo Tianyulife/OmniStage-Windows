@@ -1,11 +1,13 @@
     WindowStats ipc,queue,dispatch,render,objectSend;
-    WindowStats prepare,write;
+    WindowStats prepare,write,pcmSend,pcmAge,pcmAfterRead;
+    atomic<U> minFrames{0},periodFrames{0},packetFrames{0};
+    atomic<U> nativePcm{0},nativePcmMatches{0},nativePcmBlocks{0};
     atomic<U> expiredPcm{0},expiredObjects{0},expiredPreparing{0},driverMaxUs{0},batchCalls{0};
     void driverTime(U start){
         auto us=(now()-start)/1000;
         if(us>driverMaxUs.load(memory_order_relaxed))driverMaxUs.store(us,memory_order_relaxed);
     }
-    atomic<U> fallbackCount{0},pcmHigh{0},expired{0},overBudget{0},sourceExit{0},capacity{0};
+    atomic<U> pcmPeriods{0},silentPcm{0},objectPeriods{0},emptyObjects{0},pcmHigh{0},expired{0},overBudget{0},sourceExit{0},capacity{0};
     atomic<U> rejected{0},badClock{0},lastPeer{0},lastObject{0},high{0};
     void dequeue(const Ring& ring,const Block& b){
         auto t=ticks();
@@ -44,10 +46,15 @@
         append("capture_dispatch_ms",dispatch);
         result+=format(R"(,"expired_pcm":{},"expired_objects":{},"expired_during_prepare":{},"driver_call_max_us":{},"batch_calls":{})",
             expiredPcm.load(),expiredObjects.load(),expiredPreparing.load(),driverMaxUs.load(),batchCalls.load());
-        append("render_pass_ms",render);append("object_render_to_send_ms",objectSend);
+        result+=format(R"(,"wasapi_min_frames":{},"wasapi_period_frames":{},"wasapi_packet_frames":{})",
+            minFrames.load(),periodFrames.load(),packetFrames.load());
+        result+=format(R"(,"pcm_capture":"{}","native_pcm_matches":{},"native_pcm_blocks":{})",
+            nativePcm.load()?"audiodg":"wasapi",nativePcmMatches.load(),nativePcmBlocks.load());
+        append("pcm_first_sample_to_read_ms",pcmAge);append("pcm_read_to_send_ms",pcmAfterRead);
+        append("pcm_to_send_ms",pcmSend);append("render_pass_ms",render);append("object_render_to_send_ms",objectSend);
         append("encode_to_first_fragment_ms",prepare);append("fragment_send_ms",write);
-        result+=format(R"(,"pcm_high_water":{},"pcm_fallbacks":{},"expired_before_send":{},"finished_over_budget":{},"source_exits":{},"capacity_skips":{})",
-            pcmHigh.load(),fallbackCount.load(),expired.load(),overBudget.load(),sourceExit.load(),capacity.load());
+        result+=format(R"(,"pcm_high_water":{},"pcm_periods":{},"silent_pcm_periods":{},"object_periods":{},"empty_object_skips":{},"expired_before_send":{},"finished_over_budget":{},"source_exits":{},"capacity_skips":{})",
+            pcmHigh.load(),pcmPeriods.load(),silentPcm.load(),objectPeriods.load(),emptyObjects.load(),expired.load(),overBudget.load(),sourceExit.load(),capacity.load());
         return result+format(R"(,"ring_high_water":{},"native_rejected":{},"invalid_clock":{})",high.load(),rejected.load(),badClock.load());
     }
     void ended(string reason,string phase,string mode,U start,U end,const string& session,filesystem::path dir={}) const noexcept {

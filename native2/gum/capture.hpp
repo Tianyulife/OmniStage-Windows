@@ -6,7 +6,7 @@ namespace capture {
 enum class Error : uint32_t { none, image, entry, attach, memory, layout, nested,
     overlap, domains, frames, order, properties, submission, metadata, capacity, state };
 struct Control {
-    uint32_t magic=0x314d5547,version=2;
+    uint32_t magic=0x314d5547,version=3;
     atomic<uint32_t> ready{0},done{0},error{0};
     atomic<U> quanta{0},objects{0},bytes{0};
     atomic<U> wakeups{0};
@@ -67,11 +67,55 @@ class Capture {
     SRWLOCK registry=SRWLOCK_INIT;
     Control& control;
     HANDLE work;
+    struct PcmDomain {
+        atomic<U> key{0};
+        atomic<bool> active{false};
+        atomic<uint32_t> head{0},tail{0};
+        U frame=0,quantum=0;
+        array<Block,8> blocks;
+    };
+    array<PcmDomain,4> pcmDomains;
+    Ring* pcmConfig;
 public:
-    explicit Capture(Control& c,HANDLE signal=nullptr):control(c),work(signal){}
+    explicit Capture(Control& c,HANDLE signal=nullptr,Ring* config=nullptr):control(c),work(signal),pcmConfig(config){}
     void notify(){if(work)SetEvent(work);}
     void fail(Error e){uint32_t zero=0;if(control.error.compare_exchange_strong(zero,uint32_t(e)))notify();}
     bool failed()const{return control.error.load()!=0;}
+    // Audio callback: bounded copy only, no allocation or wait for the consumer.
+    void pcm(U key,unsigned frames,unsigned channels,unsigned flags,const void* input){
+        if(!pcmConfig||!pcmConfig->pcmChannels||failed())return;
+        U target=pcmConfig->pcmTarget.load(memory_order_acquire);
+        if(target&&target!=key)return;
+        if(channels!=pcmConfig->pcmChannels||channels>8||!channels||!frames||frames>2048||flags>2){
+            if(target==key)fail(Error::layout);return;
+        }
+        PcmDomain* selected=nullptr;
+        for(auto& d:pcmDomains){
+            U expected=0;
+            if(d.key.load(memory_order_acquire)==key||d.key.compare_exchange_strong(expected,key)){
+                selected=&d;break;
+            }
+        }
+        if(!selected){fail(Error::domains);return;}
+        auto& d=*selected;
+        if(d.active.exchange(true)){fail(Error::overlap);return;}
+        struct Leave{atomic<bool>& active;~Leave(){active.store(false,memory_order_release);}}leave{d.active};
+        auto h=d.head.load(memory_order_relaxed);
+        if(h-d.tail.load(memory_order_acquire)>=d.blocks.size()){fail(Error::capacity);return;}
+        auto& b=d.blocks[h&7];
+        b.stream=UINT32_MAX;b.frame=d.frame;b.quantum=d.quantum++;
+        b.frames=frames;b.count=channels;b.qpc=b.captured=ticks();
+        for(unsigned ch=0;ch<channels;++ch){
+            b.objects[ch]={key,ch,pcmConfig->pcmTypes[ch],2,0,0,0,0,1,1};
+            auto out=b.pcm+ch*frames;
+            if(flags==1&&input){
+                auto in=(const uint32_t*)input;
+                for(unsigned i=0;i<frames;++i)out[i]=in[i*channels+ch];
+            }else memset(out,0,frames*4);
+        }
+        b.captured=ticks();d.frame+=frames;
+        d.head.fetch_add(1,memory_order_release);notify();
+    }
     Domain* begin(uintptr_t key,uint32_t frames,U qpc){
         if(failed())return nullptr;
         if(key<=1||frames<1||frames>2048){fail(Error::frames);return nullptr;}
@@ -149,6 +193,17 @@ public:
     // Only the agent worker writes the sender's SPSC queue.
     bool drain(Ring& ring,HANDLE ready){
         bool wrote=false;
+        for(auto& d:pcmDomains){
+            while(d.tail.load(memory_order_relaxed)!=d.head.load(memory_order_acquire)){
+                auto out=ring.reserve();if(!out){if(wrote&&ready)SetEvent(ready);return wrote;}
+                auto& b=d.blocks[d.tail.load(memory_order_relaxed)&7];
+                memcpy(out,&b,offsetof(Block,objects));
+                memcpy(out->objects,b.objects,sizeof(Object)*b.count);
+                memcpy(out->pcm,b.pcm,size_t(b.frames)*b.count*4);
+                ring.published[ring.head.load(memory_order_relaxed)&15]=ticks();
+                ring.commit();d.tail.fetch_add(1,memory_order_release);wrote=true;
+            }
+        }
         for(auto& d:domains){
             if(d.key.load(memory_order_acquire)<=1)continue;
             while(d.tail.load(memory_order_relaxed)!=d.head.load(memory_order_acquire)){

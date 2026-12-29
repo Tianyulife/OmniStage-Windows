@@ -13,7 +13,8 @@ $rows=[Collections.Generic.List[string]]::new()
 $seen=[Collections.Generic.HashSet[uint32]]::new()
 foreach($symbol in $symbols){
     $name=$symbol.name
-    $kind=if($name.StartsWith('?Process@MainPluginRenderer@')){1}
+    $kind=if($name.StartsWith('?APOProcess@CAudioLimiter@@')){6}
+    elseif($name.StartsWith('?Process@MainPluginRenderer@')){1}
     elseif($name.Contains('AsarEncoderWrapper@')){
         if($name.StartsWith('?SetAudioObject@')){2}
         elseif($name.StartsWith('?SetAudioObjectWithMetadataReader@')){3}

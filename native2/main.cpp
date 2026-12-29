@@ -36,7 +36,7 @@ static void selftest(filesystem::path folder,bool listen){
         ofstream out(folder/"native-wire.bin",ios::binary);
         auto emit=[&](Bytes b){uint32_t n=uint32_t(b.size());out.write((char*)&n,4);out.write((const char*)b.data(),n);return bool(out);};
         Meter meter;Sender sender(session.link,meter);sender.open(emit);
-        Shared input;Mixer mixer(*input.data);
+        Shared input;
         auto object=make_unique<Block>();
         auto& b=*object;b.stream=2;b.frames=480;
         auto types=layout(8,0x63f);
@@ -44,24 +44,32 @@ static void selftest(filesystem::path folder,bool listen){
         for(unsigned i=0;i<samples.size();i++)samples[i]=0x3c000000+i;
         for(unsigned j=0;j<3;j++){
             auto p=input.data->reserve();require(p!=nullptr,"Ring");
-            p->count=0;p->frames=480;p->stream=1;p->qpc=ticks();p->captured=ticks();
+            p->count=0;p->frames=480;p->stream=1;p->frame=j*480;p->quantum=j;p->qpc=ticks();p->captured=ticks();
             bed(*p,(B*)samples.data(),types);input.data->commit();
             b.qpc=ticks();b.captured=ticks();b.frame=480*j;b.quantum=j;b.count=1;
             b.objects[0]={10,3,1,j==0?7u:(j==2?8u:0u),0,-0.25f,0.75f,0.5f,0.5f,0.25f};
             for(unsigned i=0;i<480;i++)b.pcm[i]=i?0x3b000000+i:0x80000000;
-            mixer.mix(b);require(b.count==9,"Mix");
+            require(p->count==8&&b.count==1,"Independent streams");
+            sender.audio(*p,emit,input.data);
             sender.audio(b,emit);
         }
-        sender.finish(emit);require(sender.wire.quanta==3,"Synthetic late drop");
+        sender.finish(emit);require(sender.wire.quanta==6,"Synthetic late drop");
         log<<"Synthetic OST-L2 frames OK\n";out.close();
         {
+            WindowStats handoff;
             Loop loop(meter,false);loop.start();U start=now(),buffers=0;
             while(now()-start<1600000000){
                 WaitForSingleObject(loop.ready,20);
-                while(auto p=loop.ring.peek()){verifyBlock(*p);buffers++;loop.ring.release();}
+                while(auto p=loop.ring.peek()){
+                    handoff.add(now()-ns(p->captured));
+                    verifyBlock(*p);buffers++;loop.ring.release();
+                }
                 if(loop.failed)break;
             }
+            log<<"WASAPI read to consumer p95 ms="<<handoff.summary().first<<"\n";
             auto info=loop.status();
+            log<<"WASAPI min="<<meter.minFrames<<" period="<<meter.periodFrames<<" packet="<<meter.packetFrames
+               <<" first sample to read p95 ms="<<meter.pcmAge.summary().first<<"\n";
             log<<"WASAPI buffers "<<buffers<<", drops "<<meter.miss<<", status "<<utf8(info)<<"\n";
             require(!loop.failed&&!info.empty()&&!info.starts_with(L"等待"),"WASAPI not ready");
         }
@@ -89,34 +97,56 @@ static void localGameTest(){
         auto sink=[&](Bytes){fragments++;return true;};
         sender.open(sink);
         Loop loop(meter,false);
-        Mixer mixer(loop.ring);
         {
             Game game;
+#ifdef OST_GUM
+            NativePcmBridge native(*game.map.data,meter);
+#endif
             loop.start();
             U deadline=now()+20000000000ULL;
             while(now()<deadline&&meter.n<550){
                 require(WaitForSingleObject(game.child,0)!=WAIT_OBJECT_0,"Object source stopped");
-                WaitForSingleObject(game.wake,100);
+                HANDLE ready[]={game.wake.h,loop.ready.h};
+                WaitForMultipleObjects(2,ready,FALSE,10);
+                while(auto pcm=loop.ring.peek()){
+#ifdef OST_GUM
+                    native.reference(*pcm);
+#endif
+                    channels+=pcm->count;
+                    sender.audio(*pcm,sink,&loop.ring);
+#ifdef OST_GUM
+                    if(native.target)loop.useNative(true);
+#endif
+                }
                 while(auto p=game.map.data->peek()){
+#ifdef OST_GUM
+                    if(p->stream==UINT32_MAX){
+                        if(native.convert(*p)){loop.useNative(true);sender.audio(*p,sink,game.map.data);}
+                        else game.map.data->release();
+                        SetEvent(game.space);continue;
+                    }
+#endif
                     require(p->stream&&p->stream<UINT32_MAX,"Stream identifier");
                     ++p->stream; // As in live mode, lane source 1 is reserved for PCM.
                     if(p->frames){
-                        meter.dequeue(*game.map.data,*p);
-                        verifyBlock(*p);
                         active+=p->count;
-                        mixer.mix(*p);
-                        channels+=p->count;
-                        sender.audio(*p,sink,game.map.data);
-                    }else{mixer.retire(p->stream);sender.retire(p->stream,sink);game.map.data->release();}
+                        sender.object(*p,sink,*game.map.data);
+                    }else{sender.retire(p->stream,sink);game.map.data->release();}
+#ifdef OST_GUM
+                    SetEvent(game.space);
+#endif
                 }
             }
         }
         sender.finish(sink);
         auto [p95,peak]=meter.summary();
-        log<<"periods="<<meter.n<<" objects="<<active<<" added_beds="<<channels-active
+        log<<"periods="<<meter.n<<" objects="<<active<<" added_beds="<<channels
            <<" stale="<<meter.late<<" fragments="<<fragments<<" render_to_memory_p95_ms="<<p95
            <<" peak_ms="<<peak<<"\n"<<meter.diagnostics()<<"\n";
         require(meter.n>0,"No game periods received");
+#ifdef OST_GUM
+        require(meter.nativePcmMatches>=3&&meter.nativePcmBlocks>100,"Native PCM handoff not verified");
+#endif
         log<<"PASS"<<endl;
     }catch(const exception& e){log<<"FAIL "<<e.what()<<endl;throw;}
 }

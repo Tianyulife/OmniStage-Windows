@@ -7,7 +7,9 @@ set "COREKIT=%CD%\.deps\frida-native\core"
 if not exist "%GUMKIT%\frida-gum.lib" (echo Missing Frida 17.31.0 gum x64 devkit in %GUMKIT% & exit /b 1)
 if not exist "%COREKIT%\frida-core.lib" (echo Missing Frida 17.31.0 core x64 devkit in %COREKIT% & exit /b 1)
 if not exist build\native mkdir build\native
-if not exist dist\ost\Gum-Next mkdir dist\ost\Gum-Next
+if not defined OST_OUTPUT set "OST_OUTPUT=dist\ost\Gum-NativePCM"
+set "OUT=%OST_OUTPUT%"
+if not exist "%OUT%" mkdir "%OUT%"
 pwsh -NoProfile -ExecutionPolicy Bypass -File native2\gum\prepare.ps1
 if errorlevel 1 exit /b 1
 set "COMMON=/nologo /std:c++20 /O2 /EHsc /utf-8 /MT /W3 /DOST_GUM /DUNICODE /D_UNICODE /D_WIN32_WINNT=0x0A00 /Ibuild\native"
@@ -20,17 +22,17 @@ cl %COMMON% /Od /I"%GUMKIT%" native2\gum\tests.cpp /Fo:build\native\gum-tests.ob
 if errorlevel 1 exit /b 1
 build\native\gum-tests.exe
 if errorlevel 1 exit /b 1
-cl %COMMON% /I"%GUMKIT%" /LD native2\gum\agent.cpp /Fo:build\native\gum-agent.obj /Fe:dist\ost\Gum-Next\OST-Capture.dll /link /INCREMENTAL:NO /IMPLIB:build\native\gum-agent.lib "%GUMKIT%\frida-gum.lib" %LIBS%
+cl %COMMON% /I"%GUMKIT%" /LD native2\gum\agent.cpp /Fo:build\native\gum-agent.obj /Fe:%OUT%\OST-Capture.dll /link /INCREMENTAL:NO /IMPLIB:build\native\gum-agent.lib "%GUMKIT%\frida-gum.lib" %LIBS%
 if errorlevel 1 exit /b 1
 cl %COMMON% /I"%COREKIT%" native2\gum\inject_test.cpp /Fo:build\native\gum-inject-test.obj /Fe:build\native\gum-inject-test.exe /link /INCREMENTAL:NO "%COREKIT%\frida-core.lib" %LIBS%
 if errorlevel 1 exit /b 1
-build\native\gum-inject-test.exe dist\ost\Gum-Next\OST-Capture.dll
+build\native\gum-inject-test.exe %OUT%\OST-Capture.dll
 if errorlevel 1 exit /b 1
-pwsh -NoProfile -Command "$h=(Get-FileHash dist/ost/Gum-Next/OST-Capture.dll -Algorithm SHA256).Hash.ToLowerInvariant();[IO.File]::WriteAllText('build/native/gum_hash.hpp','#define GUM_DLL_SHA256 '+[char]34+$h+[char]34)"
+pwsh -NoProfile -Command "$h=(Get-FileHash ($env:OST_OUTPUT+'/OST-Capture.dll') -Algorithm SHA256).Hash.ToLowerInvariant();[IO.File]::WriteAllText('build/native/gum_hash.hpp','#define GUM_DLL_SHA256 '+[char]34+$h+[char]34)"
 if errorlevel 1 exit /b 1
-cl %COMMON% /I"%COREKIT%" native2\gum\source.cpp /Fo:build\native\gum-source.obj /Fe:dist\ost\Gum-Next\OST-GumSource.exe /link /INCREMENTAL:NO /IMPLIB:build\native\gum-source.lib "%COREKIT%\frida-core.lib" %LIBS%
+cl %COMMON% /I"%COREKIT%" native2\gum\source.cpp /Fo:build\native\gum-source.obj /Fe:%OUT%\OST-GumSource.exe /link /INCREMENTAL:NO /IMPLIB:build\native\gum-source.lib "%COREKIT%\frida-core.lib" %LIBS%
 if errorlevel 1 exit /b 1
-pwsh -NoProfile -Command "$h=(Get-FileHash dist/ost/Gum-Next/OST-GumSource.exe -Algorithm SHA256).Hash.ToLowerInvariant();[IO.File]::WriteAllText('build/native/gum_source_hash.hpp','#define SOURCE_SHA256 '+[char]34+$h+[char]34)"
+pwsh -NoProfile -Command "$h=(Get-FileHash ($env:OST_OUTPUT+'/OST-GumSource.exe') -Algorithm SHA256).Hash.ToLowerInvariant();[IO.File]::WriteAllText('build/native/gum_source_hash.hpp','#define SOURCE_SHA256 '+[char]34+$h+[char]34)"
 if errorlevel 1 exit /b 1
 call native2\gum\build_sender.cmd
 exit /b %errorlevel%

@@ -105,7 +105,7 @@ int wmain(int argc,wchar_t** argv){
         g_signal_connect(device,"uninjected",G_CALLBACK(+[](FridaDevice*,guint,gpointer p){*(bool*)p=true;}),&unloaded);
         auto id=frida_device_inject_library_file_sync(device,pid,utf8(dll.wstring()).c_str(),"ost_capture_main",data.c_str(),nullptr,&error);
         fridaError(error);require(id!=0,"Native injection failed");remote.transferred=true;
-        log<<"injected pid="<<pid<<" id="<<id<<" capture_abi=2 event_driven=1\n";log.flush();
+        log<<"injected pid="<<pid<<" id="<<id<<" capture_abi=3 event_driven=1\n";log.flush();
         U deadline=ticks()+hz*10;bool started=false,stopping=false;
         while(!unloaded){
             while(g_main_context_iteration(nullptr,FALSE)){}

@@ -23,7 +23,16 @@ void enterImpl(GumInvocationContext* ic,Agent& a){
     auto& cap=a.capture;auto state=invocation(ic);state->domain=nullptr;
     if(cap.failed())return;
     auto k=kind(ic);
-    if(k==1){
+    if(k==6){
+        auto self=arg(ic,0);
+        if(arg(ic,1)!=1||!arg(ic,2))return;
+        // This exact private layout is pinned by the engine hash/entry checks.
+        if(read<uint32_t>(self+0x4c)!=4||read<uint32_t>(self+0x50)!=32||read<float>(self+0x54)!=48000.f)return;
+        auto prop=read<uintptr_t>(arg(ic,2));
+        auto signature=read<uint32_t>(prop+16);
+        if(signature!=0x41435053&&signature!=0x41435049){cap.fail(Error::layout);return;}
+        cap.pcm(self,read<uint32_t>(prop+8),read<uint32_t>(self+0x48),read<uint32_t>(prop+12),(void*)read<uintptr_t>(prop));
+    }else if(k==1){
         if(current){cap.fail(Error::nested);return;}
         auto encoder=read<uintptr_t>(arg(ic,0)+8);
         auto submit=read<uintptr_t>(read<uintptr_t>(encoder)+16);
@@ -94,7 +103,7 @@ extern "C" __declspec(dllexport) void ost_capture_main(const char* data,int* sta
     Handle work(CreateEventW(nullptr,FALSE,FALSE,nullptr));
     try{
         require(work,"Capture wake event");
-        require(control->magic==0x314d5547&&control->version==2,"Capture ABI");
+        require(control->magic==0x314d5547&&control->version==3,"Capture ABI");
         require(imageHash()==expectedImage,"Audio engine version");
         auto engine=(unsigned char*)GetModuleHandleW(L"audioeng.dll");require(engine,"Audio engine not loaded");
         // Confirm the loaded module is the same system image before using RVAs.
@@ -103,7 +112,7 @@ extern "C" __declspec(dllexport) void ost_capture_main(const char* data,int* sta
         GetSystemDirectoryW(system,MAX_PATH);
         require(_wcsicmp(loaded,(filesystem::path(system)/L"audioeng.dll").c_str())==0,"Unexpected audio engine path");
         for(auto& t:targets)require(memcmp(engine+t.rva,t.bytes,16)==0,"Hook entry changed");
-        capture=make_unique<Capture>(*control,work);agent=make_unique<Agent>(Agent{*capture,engine});
+        capture=make_unique<Capture>(*control,work,ring);agent=make_unique<Agent>(Agent{*capture,engine});
         for(auto& t:targets)if(t.kind==2){
             require(agent->submissionCount<agent->submissions.size(),"Submission target limit");
             agent->submissions[agent->submissionCount++]=uintptr_t(engine+t.rva);
@@ -113,6 +122,7 @@ extern "C" __declspec(dllexport) void ost_capture_main(const char* data,int* sta
         gum_interceptor_begin_transaction(interceptor);
         bool attached=true;
         for(auto& t:targets){
+            if((t.kind==6&&!ring->pcmChannels)||(t.kind!=6&&!ring->captureObjects))continue;
             GumAttachOptions options{};options.listener_function_data=(void*)uintptr_t(t.kind);
             if(gum_interceptor_attach(interceptor,engine+t.rva,listener,&options)!=GUM_ATTACH_OK){attached=false;break;}
         }

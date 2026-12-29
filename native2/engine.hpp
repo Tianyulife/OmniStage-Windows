@@ -88,6 +88,8 @@ inline string engineHash(){
 }
 struct Loop {
     Event ready;
+    Event command;
+    atomic<bool> nativeMode{false};
     Shared memory;
     Ring& ring=*memory.data;
     Event quit{true};
@@ -100,6 +102,7 @@ struct Loop {
     Loop(Meter& m,bool s):meter(m),mute(s){}
     void info(wstring t){lock_guard l(lock);state=t;}
     wstring status(){lock_guard l(lock);return state;}
+    void useNative(bool enabled){nativeMode=enabled;command.set();}
     void start(){
         worker=thread([this]{
             try{
@@ -108,25 +111,34 @@ struct Loop {
                 while(WaitForSingleObject(quit,0)!=WAIT_OBJECT_0){
                     try{
                         Device dev(mute);
+                        meter.minFrames=dev.minFrames;meter.periodFrames=dev.periodFrames;
                         info(dev.name+format(L"  ·  {} 声道",dev.types.size())+samsungStatus(dev.name));
-                        HANDLE handles[]={quit,dev.event};
+                        HANDLE handles[]={quit,dev.event,command};
                         U next=now()+1000000000;
                         for(;;){
-                            auto r=WaitForMultipleObjects(2,handles,FALSE,200);
+                            auto r=WaitForMultipleObjects(3,handles,FALSE,200);
                             if(r==WAIT_OBJECT_0)return;
                             require(r!=WAIT_FAILED,"Audio event");
                             if(mute)dev.volume.apply();
-                            if(r==WAIT_OBJECT_0+1)dev.drain([&](const B*p,unsigned count,U stamp,const auto& types){
+                            if(nativeMode&&dev.running){dev.stopCapture();meter.nativePcm=1;}
+                            if(!nativeMode&&!dev.running){meter.nativePcm=0;break;}
+                            if(r==WAIT_OBJECT_0+1&&dev.running)dev.drain([&](const B*p,unsigned count,U stamp,const auto& types){
+                                auto read=ticks();
+                                meter.packetFrames.store(count,memory_order_relaxed);
+                                if(read>=stamp)meter.pcmAge.add(ns(read)-ns(stamp));
                                 auto b=ring.reserve();
                                 if(b){
-                                    b->qpc=stamp;b->captured=ticks();b->stream=1;b->frame=frame;b->quantum=number;
+                                    b->qpc=stamp;b->captured=read;b->stream=1;b->frame=frame;b->quantum=number;
                                     b->frames=count;b->count=0;
                                     bed(*b,p,types);ring.commit();ready.set();
                                 }else meter.miss++;
                                 frame+=count;number++;
                             });
                             if(now()>=next){
-                                if(Device::identifier(Device::current().Get())!=dev.id)break;
+                                if(Device::identifier(Device::current().Get())!=dev.id){
+                                    if(nativeMode){failed=true;info(L"播放端点已更改，请重新监听");ready.set();return;}
+                                    break;
+                                }
                                 if(mute)dev.volume.apply(true);
                                 badSince=0;next=now()+1000000000;
                             }
@@ -184,6 +196,12 @@ struct Sender{
             meter.output.add(done-arrived);
             meter.add(done>start?done-start:0);
             meter.objects+=count;
+            if(source==1){
+                meter.pcmPeriods++;
+                if(done>=captured)meter.pcmAfterRead.add(done-captured);
+                if(done>=start)meter.pcmSend.add(done-start);
+                if(!count)meter.silentPcm++;
+            }else meter.objectPeriods++;
             if(source!=1&&done>=start)meter.objectSend.add(done-start);
         }else meter.late++;
     }

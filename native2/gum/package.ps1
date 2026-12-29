@@ -4,7 +4,8 @@ $taskRoot=Split-Path (Split-Path $PSScriptRoot)
 Set-Location -LiteralPath $taskRoot
 if(git status --porcelain){throw 'Commit source changes before generating release provenance'}
 $commit=(git rev-parse HEAD).Trim()
-$source=Join-Path $taskRoot 'dist/ost/Gum-Next'
+$runtimeFolder=if($env:OST_OUTPUT){$env:OST_OUTPUT}else{'dist/ost/Gum-NativePCM'}
+$source=Join-Path $taskRoot $runtimeFolder
 $output=Join-Path $taskRoot "dist/releases/v$Version"
 $stage=Join-Path $taskRoot ('build/release/'+[guid]::NewGuid().ToString('N'))
 $runtime=Join-Path $stage 'runtime'
@@ -23,7 +24,7 @@ if(!([IO.File]::ReadAllText((Join-Path $taskRoot 'build/native/gum_source_hash.h
 $binding=[IO.File]::ReadAllText((Join-Path $taskRoot 'build/native/gum_targets.hpp'))
 $engine=[regex]::Match($binding,'expectedImage\[\]="([a-f0-9]{64})"').Groups[1].Value
 if($engine -ne '8c5d9f97de8554526293bb8f816ca01cff0ee3734313acd0e6cc0af15b48dafc'){throw 'Release notes bind audioeng 10.0.26100.10248; refuse a different image'}
-$info=[ordered]@{version=$Version;source_commit=$commit;source_url="https://github.com/Tianyulife/OmniStage-Windows/tree/$commit";architecture='windows-x86_64';frida='17.31.0';capture_abi=2;audioeng_version='10.0.26100.10248';audioeng_sha256=$engine;sha256=$hashes}
+$info=[ordered]@{version=$Version;source_commit=$commit;source_url="https://github.com/Tianyulife/OmniStage-Windows/tree/$commit";architecture='windows-x86_64';frida='17.31.0';capture_abi=3;audioeng_version='10.0.26100.10248';audioeng_sha256=$engine;sha256=$hashes}
 $info | ConvertTo-Json -Depth 5 | Set-Content -LiteralPath (Join-Path $output 'BUILD-INFO.json') -Encoding utf8NoBOM
 Copy-Item -LiteralPath (Join-Path $output 'BUILD-INFO.json') -Destination $runtime
 Copy-Item -LiteralPath (Join-Path $taskRoot 'docs/使用说明.md') -Destination (Join-Path $output 'USAGE.zh-CN.md')
