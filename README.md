@@ -2,13 +2,13 @@
 
 通过 Thunderbolt 直连，把 Windows 的 PCM 音频和游戏空间对象实时发送给 Mac。Windows 端使用原生 C++ 采集与 Npcap 批量发送，运行时无需 Python。
 
-**[下载 Windows x64 运行包](https://github.com/Tianyulife/OmniStage-Windows/releases/download/v1.2.0/OmniStage-Gum-x64.zip)** · [安装与使用](docs/使用说明.md) · [发布说明与校验文件](https://github.com/Tianyulife/OmniStage-Windows/releases/tag/v1.2.0) · [Mac 接收端](https://github.com/Tianyulife/OmniStage-Mac/releases)
+**[下载 Windows x64 运行包](https://github.com/Tianyulife/OmniStage-Windows/releases/download/v1.2.0/OmniStage-Gum-x64.zip)** · [安装与使用](docs/使用说明.md) · [发布说明与校验文件](https://github.com/Tianyulife/OmniStage-Windows/releases/tag/v1.2.0) · [Mac v0.2.0 下载与说明](https://github.com/Tianyulife/OmniStage-Mac#安装与连接)
 
 ## 快速连接
 
 1. 在 Windows 安装 [Npcap](https://npcap.com/)，用支持雷电网络的线缆直连两台电脑。默认播放设备使用 48 kHz Float32 共享模式。
 2. 退出旧发送端，将 ZIP 完整解压到新目录。启动 **`OST-Gum-Batch.exe`**，选择雷电接口。首次测试可关闭游戏对象模式，先验证普通 PCM。
-3. 在 Mac 的 OST-L2 接收端选择对应接口并连接。Windows 核对接收端 MAC 地址后，点击“确认连接并发送”。
+3. 在 Mac（Apple Silicon、macOS 14+）选择默认输出设备，打开接收端，选择对应雷电接口并授权连接。Windows 核对接收端 MAC 地址后，点击“确认连接并发送”。
 4. 需要空间对象时，停止监听，启用游戏对象模式后重新监听。播放支持空间音效的内容，确认界面显示“空间对象 + PCM”。
 
 本次发布的对象采集组件绑定 Windows `audioeng.dll` 10.0.26100.10248，具体校验值见[使用说明](docs/使用说明.md)。不匹配时可使用普通 PCM。只在可信直连设备上发送获授权的音频。
