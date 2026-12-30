@@ -59,7 +59,7 @@ def main():
     parser.add_argument('--output', type=Path, default=ROOT / 'diagnostics' / 'pcm-trace' / 'trace.json')
     parser.add_argument('--seconds', type=int, default=6)
     parser.add_argument('--no-beep', action='store_true')
-    parser.add_argument('--compare-loopback', action='store_true')
+    parser.add_argument('--fingerprints', action='store_true')
     parser.add_argument('--targets', help='Comma-separated short names (default: all candidates)')
     parser.add_argument('--input-only', action='store_true', help='Fingerprint inputs only')
     args = parser.parse_args()
@@ -70,7 +70,7 @@ def main():
     def save():
         args.output.write_text(json.dumps(report, ensure_ascii=False, indent=2), encoding='utf-8')
     save()
-    session = script = reference = None
+    session = script = None
     try:
         if not ctypes.windll.shell32.IsUserAnAdmin():
             raise PermissionError('An elevated terminal is required to inspect audiodg.exe')
@@ -119,17 +119,11 @@ def main():
         def on_message(message, data):
             report['messages'].append(message)
         config = {'targets': targets, 'timeout_ms': (args.seconds * 2 + 4) * 1000,
-                  'fingerprints': args.compare_loopback, 'input_only': args.input_only}
+                  'fingerprints': args.fingerprints, 'input_only': args.input_only}
         source = Path(__file__).with_suffix('.js').read_text().replace('__CONFIG__', json.dumps(config))
         script = session.create_script(source)
         script.on('message', on_message)
         script.load()
-        if args.compare_loopback:
-            reference_exe = ROOT / 'build' / 'native' / 'loopback-fingerprint.exe'
-            reference_path = args.output.with_suffix('.loopback.jsonl')
-            reference = subprocess.Popen([str(reference_exe), str(reference_path), str(args.seconds * (1 if args.no_beep else 2) + 1)],
-                                         creationflags=subprocess.CREATE_NO_WINDOW)
-            report['loopback_reference'] = str(reference_path)
         time.sleep(args.seconds)
         if not args.no_beep:
             import winsound
@@ -150,12 +144,6 @@ def main():
         if session:
             try: session.detach()
             except Exception as exc: report['detach_error'] = str(exc)
-        if reference:
-            try: report['reference_exit'] = reference.wait(timeout=5)
-            except subprocess.TimeoutExpired:
-                reference.terminate()
-                reference.wait(timeout=5)
-                report['reference_exit'] = 'terminated after timeout'
         save()
     print(str(args.output), report['status'])
     return 0 if report['status'] == 'complete' else 1

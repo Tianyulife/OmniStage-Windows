@@ -136,35 +136,28 @@ static void pcmHookTest(){
     require(b&&b->frame==32&&all_of(b->pcm,b->pcm+64,[](auto v){return v==0;}),"Silent native packet never replays old PCM");ring.release();
     require(!capture->failed(),"PCM callback contained and valid");
 }
-static void pcmBridgeTest(bool nativeFirst){
+static void pcmBridgeTest(){
     Shared shared;auto& ring=*shared.data;ring.pcmChannels=2;ring.pcmTypes[0]=2;ring.pcmTypes[1]=4;
     Meter meter;NativePcmBridge bridge(ring,meter);
-    auto native=make_unique<Block>(),reference=make_unique<Block>();
-    U base=ticks()-hz/10;sendVolume.bedGain=.5f;
-    auto fill=[&](unsigned n){
-        auto& b=*native;b.stream=UINT32_MAX;b.frames=32;b.count=2;b.frame=n*32;b.quantum=n;
-        b.captured=base+U(n*32)*hz/48000+hz/100;b.qpc=b.captured;
-        b.objects[0]={42,0,2,2,0,0,0,0,1,1};b.objects[1]={42,1,4,2,0,0,0,0,1,1};
-        for(unsigned i=0;i<32;++i)b.pcm[i]=0x3c000000+i+n*100;
-        memset(b.pcm+32,0,32*4);
-        auto& r=*reference;r.frames=32;r.count=1;r.frame=1000+n*32;r.quantum=50+n;
-        r.qpc=base+U(n*32)*hz/48000;r.captured=b.captured;r.objects[0]=b.objects[0];
-        memcpy(r.pcm,b.pcm,32*4);
+    auto block=make_unique<Block>();auto& b=*block;sendVolume.bedGain=.5f;
+    auto fill=[&](U key,unsigned n,unsigned ms){
+        b.stream=UINT32_MAX;b.frames=480;b.count=2;b.frame=n*480;b.quantum=n;
+        b.qpc=b.captured=hz+hz*ms/1000;
+        b.objects[0]={key,0,2,2,0,0,0,0,1,1};b.objects[1]={key,1,4,2,0,0,0,0,1,1};
+        memset(b.pcm,0,960*4);b.pcm[480]=0x3c000123;
     };
-    for(unsigned n=0;n<3;++n){
-        fill(n);
-        if(nativeFirst){require(!bridge.convert(*native),"Native candidate held until reference");bridge.reference(*reference);}
-        else{bridge.reference(*reference);require(!bridge.convert(*native),"Bootstrap packet not sent twice");}
-    }
-    require(bridge.target==42&&ring.pcmTarget==42&&meter.nativePcmMatches==3,"Three matching full quanta select endpoint");
-    fill(3);require(bridge.convert(*native),"Selected PCM enters stream 1");
-    require(native->stream==1&&native->frame==1096&&native->quantum==53&&native->qpc==base+U(96)*hz/48000,"Clock and source continuity through handoff");
-    require(native->count==1&&native->objects[0].host==UINT64_MAX&&native->objects[0].call==.5f,"Sparse bed and current send gain preserved");
-    for(unsigned i=0;i<32;++i)require(native->pcm[i]==0x3c000000+i+300,"Bridge does not alter sample bits");
-    require(!bridge.convert(*native),"Native duplicate quantum rejected");sendVolume.bedGain=1;
+    fill(42,0,0);require(bridge.convert(b)&&b.stream==1&&b.qpc==hz,"Native clock");
+    require(b.count==1&&b.objects[0].type==4&&b.objects[0].call==.5f&&b.pcm[0]==0x3c000123,"Sparse PCM");
+    fill(42,0,0);require(!bridge.convert(b),"Duplicate rejected");
+    fill(42,1,250);require(bridge.convert(b),"Time gap without disconnect");
+    fill(43,0,260);require(!bridge.convert(b),"Competing domains");
+    fill(42,2,270);require(!bridge.convert(b),"Conflict holds PCM");
+    fill(42,3,800);b.pcm[480]=0;require(bridge.convert(b)&&!b.count,"Silent recovery");
+    fill(44,0,1400);require(bridge.convert(b)&&bridge.key==44,"Graph rebuild");
+    sendVolume.bedGain=1;
 }
 int main(){
-    try{gum_init_embedded();hookTest();capacityTest();concurrentTest();cacheTest();pcmHookTest();pcmBridgeTest(false);pcmBridgeTest(true);gum_deinit_embedded();
+    try{gum_init_embedded();hookTest();capacityTest();concurrentTest();cacheTest();pcmHookTest();pcmBridgeTest();gum_deinit_embedded();
         cout<<"PASS: native Gum hooks, x64 ABI, PCM bits, metadata, lifecycle, HRESULT, overflow, 8 concurrent domains, cache reuse\n";return 0;
     }catch(const exception& e){cerr<<"FAIL: "<<e.what()<<"\n";return 1;}
 }

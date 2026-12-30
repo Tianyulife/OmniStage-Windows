@@ -56,22 +56,8 @@ static void selftest(filesystem::path folder,bool listen){
         sender.finish(emit);require(sender.wire.quanta==6,"Synthetic late drop");
         log<<"Synthetic OST-L2 frames OK\n";out.close();
         {
-            WindowStats handoff;
-            Loop loop(meter,false);loop.start();U start=now(),buffers=0;
-            while(now()-start<1600000000){
-                WaitForSingleObject(loop.ready,20);
-                while(auto p=loop.ring.peek()){
-                    handoff.add(now()-ns(p->captured));
-                    verifyBlock(*p);buffers++;loop.ring.release();
-                }
-                if(loop.failed)break;
-            }
-            log<<"WASAPI read to consumer p95 ms="<<handoff.summary().first<<"\n";
-            auto info=loop.status();
-            log<<"WASAPI min="<<meter.minFrames<<" period="<<meter.periodFrames<<" packet="<<meter.packetFrames
-               <<" first sample to read p95 ms="<<meter.pcmAge.summary().first<<"\n";
-            log<<"WASAPI buffers "<<buffers<<", drops "<<meter.miss<<", status "<<utf8(info)<<"\n";
-            require(!loop.failed&&!info.empty()&&!info.starts_with(L"等待"),"WASAPI not ready");
+            Device device(false);
+            log<<"Default output: "<<utf8(device.name)<<" channels="<<device.types.size()<<" rate=48000\n";
         }
         lifecycleTest(folder,log);
         recoveryTest(log);
@@ -94,34 +80,34 @@ static void localGameTest(){
         Meter meter;
         Sender sender({{2,1,2,3,4,5},{4,5,6,7,8,9},uuid()},meter);
         U fragments=0,active=0,channels=0;
+        ofstream timing(path/"source-clock.csv");
+        timing<<"lane,qpc,captured,frames,count,hz,signal\n";
+        auto observe=[&](const Block& b){
+            bool signal=false;
+            for(size_t i=0;i<size_t(b.frames)*b.count&&!signal;++i)signal=(b.pcm[i]&0x7fffffff)!=0;
+            timing<<b.stream<<','<<b.qpc<<','<<b.captured<<','<<b.frames<<','<<b.count<<','<<hz<<','<<signal<<'\n';
+        };
         auto sink=[&](Bytes){fragments++;return true;};
         sender.open(sink);
-        Loop loop(meter,false);
+        Device device(false);
         {
+#ifdef OST_PURE
             Game game;
+#else
+            Game game(true,device);
+#endif
 #ifdef OST_GUM
             NativePcmBridge native(*game.map.data,meter);
 #endif
-            loop.start();
+
             U deadline=now()+20000000000ULL;
-            while(now()<deadline&&meter.n<550){
+            while(now()<deadline&&meter.n<1800){
                 require(WaitForSingleObject(game.child,0)!=WAIT_OBJECT_0,"Object source stopped");
-                HANDLE ready[]={game.wake.h,loop.ready.h};
-                WaitForMultipleObjects(2,ready,FALSE,10);
-                while(auto pcm=loop.ring.peek()){
-#ifdef OST_GUM
-                    native.reference(*pcm);
-#endif
-                    channels+=pcm->count;
-                    sender.audio(*pcm,sink,&loop.ring);
-#ifdef OST_GUM
-                    if(native.target)loop.useNative(true);
-#endif
-                }
+                WaitForSingleObject(game.wake,10);
                 while(auto p=game.map.data->peek()){
 #ifdef OST_GUM
                     if(p->stream==UINT32_MAX){
-                        if(native.convert(*p)){loop.useNative(true);sender.audio(*p,sink,game.map.data);}
+                        if(native.convert(*p)){observe(*p);channels+=p->count;sender.audio(*p,sink,game.map.data);}
                         else game.map.data->release();
                         SetEvent(game.space);continue;
                     }
@@ -129,7 +115,7 @@ static void localGameTest(){
                     require(p->stream&&p->stream<UINT32_MAX,"Stream identifier");
                     ++p->stream; // As in live mode, lane source 1 is reserved for PCM.
                     if(p->frames){
-                        active+=p->count;
+                        observe(*p);active+=p->count;
                         sender.object(*p,sink,*game.map.data);
                     }else{sender.retire(p->stream,sink);game.map.data->release();}
 #ifdef OST_GUM
@@ -145,13 +131,13 @@ static void localGameTest(){
            <<" peak_ms="<<peak<<"\n"<<meter.diagnostics()<<"\n";
         require(meter.n>0,"No game periods received");
 #ifdef OST_GUM
-        require(meter.nativePcmMatches>=3&&meter.nativePcmBlocks>100,"Native PCM handoff not verified");
+        require(meter.nativePcmBlocks>100,"Native PCM input not verified");
 #endif
         log<<"PASS"<<endl;
     }catch(const exception& e){log<<"FAIL "<<e.what()<<endl;throw;}
 }
 struct Ui{
-    HWND adapter,mode,state,detail,latency,approve,listen,stop,level,slider,toggle,amount;
+    HWND adapter,mode,state,detail,clockLine,latency,approve,listen,stop,level,slider,toggle,amount;
     U nextLevel=0;
     bool closing=false,refreshPending=false;
     vector<Adapter> choices;
@@ -172,6 +158,7 @@ struct Ui{
     }
     void start(){
         if(ctl)return;
+        SetWindowText(detail,L"");SetWindowText(clockLine,L"");SetWindowText(latency,L"发送端耗时    等待采样");
         if(choices.empty())inventory();
         int idx=int(SendMessage(adapter,CB_GETCURSEL,0,0));
         if(idx<0||size_t(idx)>=choices.size()){SetWindowText(state,L"未发现雷电网卡，请连接后重新监听");return;}
@@ -179,14 +166,14 @@ struct Ui{
         if(none_of(current.begin(),current.end(),[&](auto& d){return d.path==choices[idx].path&&d.mac==choices[idx].mac;})){
             inventory();SetWindowText(state,L"网卡已更改，请重新选择");return;}
         EnableWindow(mode,FALSE);EnableWindow(adapter,FALSE);EnableWindow(listen,FALSE);
-        EnableWindow(stop,TRUE);SetWindowText(latency,L"延迟  —     峰值  —");
+        EnableWindow(stop,TRUE);SetWindowText(state,L"正在打开雷电网卡");
         ctl=make_unique<Controller>();ctl->launch(choices[idx],SendMessage(mode,BM_GETCHECK,0,0)==BST_CHECKED);
     }
     void displayVolume(){
         int p=sendVolume.percent;
         auto label=p<0?wstring(L"—"):format(L"{}%",p);
         SetWindowText(amount,label.c_str());
-        SetWindowText(toggle,sendVolume.muted?L"取消发送静音":L"发送静音");
+        SetWindowText(toggle,sendVolume.muted?L"解除发送静音":L"静音发送");
         nextLevel=0;
     }
     void changeVolume(HWND w,bool button){
@@ -202,21 +189,22 @@ struct Ui{
     void init(HWND w){
         dpi=GetDpiForWindow(w);
         add(w,L"STATIC",L"OmniStage",0,26,18,296,42,29,650);
-        add(w,L"STATIC",L"OST-L2   /   THUNDERBOLT   /   x64",0,308,32,292,28,13,500,SS_RIGHT);
+        add(w,L"STATIC",L"Thunderbolt   /   OST-L2   /   x64",0,308,32,292,28,13,500,SS_RIGHT);
         state=add(w,L"STATIC",L"准备监听",0,28,76,570,34,21,600);
-        detail=add(w,L"STATIC",L"",0,28,112,565,42,14,400,SS_ENDELLIPSIS);
+        detail=add(w,L"STATIC",L"",0,28,110,570,44,14,400,SS_EDITCONTROL|SS_NOPREFIX);
+        clockLine=add(w,L"STATIC",L"",0,28,343,572,24,14,500);
         add(w,L"STATIC",L"雷电网卡",0,28,158,86,27);
         adapter=add(w,L"COMBOBOX",L"",10,118,153,477,180,15,400,CBS_DROPDOWNLIST|WS_TABSTOP);
 #ifdef OST_PURE
         const auto label=L"原生对象输入 + PCM（需应用接入，普通游戏仅 PCM）";
 #elif defined(OST_GUM)
-        const auto label=L"游戏对象 + PCM（C++ / Frida Gum 原生采集）";
+        const auto label=L"采集空间音频对象（取消勾选后仅发送 PCM）";
 #else
         const auto label=L"游戏对象 + PCM（兼容采集器，内含 Python）";
 #endif
         mode=add(w,L"BUTTON",label,11,27,204,550,30,15,400,BS_AUTOCHECKBOX|WS_TABSTOP);
         SendMessage(mode,BM_SETCHECK,BST_CHECKED,0);
-        add(w,L"STATIC",L"发送时调节 Windows 主音量。停止后恢复原音量，HDMI 保持静音。",0,28,237,575,24,14);
+        add(w,L"STATIC",L"发送音量会同步调整 Windows 主音量。停止后恢复音量，本机输出保持静音。",0,28,237,575,24,14);
         level=add(w,L"STATIC",L"Windows 主音量  —",0,28,266,575,26,16,500);
         add(w,L"STATIC",L"发送音量",0,28,305,78,27);
         slider=add(w,TRACKBAR_CLASSW,L"发送音量",14,105,300,286,34,15,400,TBS_NOTICKS|WS_TABSTOP);
@@ -229,7 +217,7 @@ struct Ui{
         if(sendVolume.percent<0)sendVolume.percent=initial;
         SendMessage(slider,TBM_SETPOS,TRUE,max(0,sendVolume.percent.load()));
         displayVolume();
-        latency=add(w,L"STATIC",L"延迟  —     峰值  —",0,27,360,575,40,17,600);
+        latency=add(w,L"STATIC",L"发送端耗时    等待采样",0,27,374,575,30,15,500);
         approve=add(w,L"BUTTON",L"确认连接并发送",1,26,411,204,44,16,500,BS_DEFPUSHBUTTON|WS_TABSTOP);
         listen=add(w,L"BUTTON",L"开始监听",2,245,411,165,44,16,400,WS_TABSTOP);
         stop=add(w,L"BUTTON",L"停止",3,425,411,170,44,16,400,WS_TABSTOP);
@@ -246,7 +234,7 @@ struct Ui{
                     sendVolume.percent=actual;
                     SendMessage(slider,TBM_SETPOS,TRUE,actual);displayVolume();
                 }
-                if(sendVolume.muted||sendVolume.percent==0)text+=L"   ·   发送 −∞ dB";
+                if(sendVolume.muted||sendVolume.percent==0)text+=L"   ·   发送静音";
                 SetWindowText(level,text.c_str());
             }
             catch(...){SetWindowText(level,L"Windows 主音量  ·  等待默认设备");}
@@ -255,16 +243,20 @@ struct Ui{
     void poll(HWND w){
         if(now()>=nextLevel||(ctl&&ctl->finished))refreshLevel();
         if(!ctl)return;
-        wstring title,description;
-        {lock_guard g(ctl->lock);title=ctl->state;description=ctl->info;}
-        SetWindowText(state,title.c_str());SetWindowText(detail,description.c_str());
+        const bool done=ctl->finished.load();
+        wstring title,description,clock;
+        {lock_guard g(ctl->lock);title=ctl->state;description=ctl->info;clock=ctl->clockText;}
+        SetWindowText(state,title.c_str());SetWindowText(detail,description.c_str());SetWindowText(clockLine,clock.c_str());
         EnableWindow(approve,ctl->connected&&!closing);
-        if(ctl->meter.n||ctl->finished){
+        if(ctl->meter.n||done){
             ctl->meter.save();
+            if(!ctl->meter.n)SetWindowText(latency,L"发送端耗时    暂无样本");
+            else {
             auto [p,m]=ctl->meter.summary();
-            SetWindowText(latency,format(L"P95  {:.2f} ms    峰值  {:.2f} ms    对象 IPC P95  {}",p,m,ctl->meter.ipc.n?format(L"{:.2f} ms",ctl->meter.ipc.summary().first):wstring(L"—")).c_str());
+            SetWindowText(latency,format(L"{}   P95 {:.2f} ms    峰值 {:.2f} ms    对象 IPC P95 {}",done?L"上次发送":L"发送端耗时",p,m,ctl->meter.ipc.n?format(L"{:.2f} ms",ctl->meter.ipc.summary().first):wstring(L"—")).c_str());
+            }
         }
-        if(ctl->finished){
+        if(done){
             ctl.reset();EnableWindow(approve,FALSE);EnableWindow(stop,FALSE);EnableWindow(listen,TRUE);EnableWindow(mode,TRUE);EnableWindow(adapter,TRUE);
             if(closing)DestroyWindow(w);
         }
@@ -317,7 +309,7 @@ int WINAPI wWinMain(HINSTANCE app,HINSTANCE,LPWSTR args,int show){
         }
         #endif
         Handle unique(CreateMutexW(nullptr,FALSE,L"Local\\SpatialObjectSender"));
-        if(!unique||GetLastError()==ERROR_ALREADY_EXISTS){MessageBoxW(nullptr,L"请先关闭旧版发送端，再启动新版。",L"OmniStage",MB_ICONINFORMATION);return 1;}
+        if(!unique||GetLastError()==ERROR_ALREADY_EXISTS){MessageBoxW(nullptr,L"已有发送端正在运行，请先关闭现有窗口。",L"OmniStage",MB_ICONINFORMATION);return 1;}
         Apartment uiApartment;
         InitCommonControls();
         WNDCLASS wc{};wc.lpfnWndProc=proc;wc.hInstance=app;wc.hCursor=LoadCursor(nullptr,IDC_ARROW);
@@ -325,7 +317,7 @@ int WINAPI wWinMain(HINSTANCE app,HINSTANCE,LPWSTR args,int show){
         RegisterClass(&wc);int dpi=GetDpiForSystem();
         DWORD style=WS_OVERLAPPED|WS_CAPTION|WS_SYSMENU|WS_MINIMIZEBOX;
         RECT r{0,0,MulDiv(624,dpi,96),MulDiv(488,dpi,96)};AdjustWindowRectExForDpi(&r,style,FALSE,0,dpi);
-        auto w=CreateWindow(wc.lpszClassName,L"OmniStage · Native 2 x64",style,CW_USEDEFAULT,CW_USEDEFAULT,r.right-r.left,r.bottom-r.top,nullptr,nullptr,app,nullptr);
+        auto w=CreateWindow(wc.lpszClassName,L"OmniStage · Windows 发送端",style,CW_USEDEFAULT,CW_USEDEFAULT,r.right-r.left,r.bottom-r.top,nullptr,nullptr,app,nullptr);
         require(w!=nullptr,"Window creation");ShowWindow(w,show);
         MSG msg;while(GetMessage(&msg,nullptr,0,0)>0){if(!IsDialogMessage(w,&msg)){TranslateMessage(&msg);DispatchMessage(&msg);}}
         return 0;

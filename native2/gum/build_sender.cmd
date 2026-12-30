@@ -2,7 +2,7 @@
 setlocal
 cd /d "%~dp0\..\.."
 if not defined VCToolsInstallDir call "C:\BuildTools\VS2026\VC\Auxiliary\Build\vcvars64.bat" >nul
-if not defined OST_OUTPUT set "OST_OUTPUT=dist\ost\Gum-NativePCM"
+if not defined OST_OUTPUT set "OST_OUTPUT=dist\ost\SharedClock"
 set "OUT=%OST_OUTPUT%"
 if not exist "%OUT%" mkdir "%OUT%"
 "%OUT%\OST-GumSource.exe" --preflight || exit /b 1

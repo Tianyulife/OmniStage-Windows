@@ -34,10 +34,12 @@ struct Game{
     Handle space{CreateEventW(nullptr,FALSE,FALSE,(base+L".space").c_str())};
 #endif
     Handle child;
-    explicit Game(bool objects=true){
+    explicit Game(bool objects,const Device& device){
 #ifdef OST_GUM
         require(space,"Object queue space event");
-        configureNativePcm(*map.data,objects);
+        map.data->pcmChannels=unsigned(device.types.size());
+        copy(device.types.begin(),device.types.end(),map.data->pcmTypes);
+        map.data->captureObjects=objects;
 #endif
         wchar_t exe[32768];GetModuleFileNameW(nullptr,exe,32768);
 #ifdef OST_GUM
@@ -63,22 +65,35 @@ struct Game{
     ~Game(){if(child){SetEvent(stop);WaitForSingleObject(child,6500);}}
 };
 #endif
+inline wstring displayError(string_view reason){
+    if(reason=="Mac timeout (3 s)")return L"连续 3 秒未收到 Mac 消息。请检查雷电连接和接收端，再开始监听。";
+    if(reason=="Audio source exited")return L"原生采集组件已退出，音频发送已停止。请检查采集日志后重新监听。";
+    if(reason=="Mac disconnected")return L"Mac 已结束会话。点击“开始监听”即可重新连接。";
+    if(reason.starts_with("Native PCM requires"))return L"请将默认播放设备设为 48 kHz，最多 8 声道。";
+    if(reason.starts_with("Object source")||reason=="Cannot open object source")
+        return L"采集组件缺失、版本不匹配或启动失败。请使用同一版本的完整程序包。";
+    if(reason.starts_with("Npcap")||reason.starts_with("Incomplete Npcap")||reason.starts_with("Thunderbolt"))
+        return L"雷电网卡通信失败。请检查 Npcap 和网卡连接。"+wide(string(reason));
+    if(reason=="Cannot verify endpoint mute")return L"无法确认本机播放设备已静音，请检查默认播放设备。";
+    return wide(string(reason));
+}
 struct Controller{
     Event quit{true},confirm;
     atomic<bool> connected=false,finished=false;
     Meter meter;
     mutex lock;
-    wstring state=L"正在打开雷电网卡",info;
+    wstring state=L"正在打开雷电网卡",info,clockText,failureDetail;
     thread worker;
     string phase="opening",sid;
-    void set(wstring title,wstring detail=L""){
-        lock_guard l(lock);state=title;info=detail;
+    void set(wstring title,wstring detail=L"",wstring clock=L""){
+        lock_guard l(lock);state=title;info=detail;clockText=clock;
     }
     void launch(Adapter adapter,bool game){
         worker=thread([this,adapter,game]{
             U start=now();string reason="user_stop";
-            try{run(adapter,game);set(L"已停止",L"停止后保留静音");}
-            catch(const exception& e){reason=e.what();set(L"连接已结束",wide(e.what()));}
+            try{run(adapter,game);set(L"已停止",L"点击“开始监听”可等待 Mac 连接。");}
+            catch(const exception& e){reason=e.what();set(phase=="opening"?L"无法开始监听":phase=="starting"?L"无法启动采集":
+                phase=="discovery"?L"监听已中断":L"连接已结束",failureDetail.empty()?displayError(reason):failureDetail);}
             meter.ended(reason,phase,game?gameMode:"pcm",start,now(),sid);
             connected=false;finished=true;
         });
@@ -104,7 +119,7 @@ struct Controller{
         };
         auto recv=[&]{p.drain([&](Bytes packet){session.handle(packet,emit);});};
         phase="discovery";
-        set(L"等待 Mac 连接",L"仅 Thunderbolt  ·  OST-L2/1");
+        set(L"等待 Mac 连接",L"请在 Mac 接收端选择对应的雷电接口，连接后核对 MAC 地址。");
         HANDLE wait[]={quit,p.event,confirm};
         while(true){
             auto r=WaitForMultipleObjects(3,wait,FALSE,100);
@@ -119,78 +134,44 @@ struct Controller{
         phase="starting";
         Task task;
         Sender sender(session.link,meter);
-        unique_ptr<Game> game;
-#ifdef OST_GUM
-        game=make_unique<Game>(useGame);
-        auto native=make_unique<NativePcmBridge>(*game->map.data,meter);
+        Device device(true);
+        auto description=device.name+format(L"  ·  48 kHz  ·  {} 声道",device.types.size())+samsungStatus(device.name);
+#ifdef OST_PURE
+        auto game=make_unique<Game>();
 #else
-        if(useGame)game=make_unique<Game>();
+        auto game=make_unique<Game>(useGame,device);
 #endif
-        Loop loop(meter,true);
+#ifdef OST_GUM
+        NativePcmBridge native(*game->map.data,meter);
+#endif
         sender.open(emit);
-        loop.start();
-        auto msg=L"Mac   "+macText(session.link.dst);
-        set(L"正在采集",msg);
-        HANDLE active[]={quit,p.event,game?game->wake.h:loop.ready.h,game?game->child.h:nullptr,loop.ready.h};
-        U lastInfo=0,lastGame=0;
-        bool pending=false,sourceLost=false;
+        set(L"正在等待音频",description);
+        HANDLE active[]={quit,p.event,game->wake.h,game->child.h};
+        U lastInfo=0,lastGame=0,lastPcm=0;
+        bool pending=false;
         phase="streaming";
         while(true){
-            auto r=WaitForMultipleObjects(game?5:3,active,FALSE,pending?0:10);
+            auto r=WaitForMultipleObjects(4,active,FALSE,pending?0:10);
             pending=false;
             if(r==WAIT_OBJECT_0)break;
             require(r!=WAIT_FAILED,"Wait");
             if(r==WAIT_OBJECT_0+1)recv();
-            if(game&&WaitForSingleObject(game->child,0)==WAIT_OBJECT_0){
-                meter.sourceExit++;sourceLost=true;
-#ifdef OST_GUM
-                native.reset();loop.useNative(false);sender.retire(1,emit);
-#endif
-                game.reset();active[2]=loop.ready.h;
-                lastInfo=0;
+            if(WaitForSingleObject(game->child,0)==WAIT_OBJECT_0){
+                meter.sourceExit++;throw runtime_error("Audio source exited");
             }
             meter.lastPeer=session.last;session.maintain(emit);sender.beat(emit);
-#ifdef OST_GUM
-            if(native&&native->target&&now()-native->lastSeen>500000000ULL){
-                // A graph rebuild can replace the limiter without killing the
-                // engine process. Re-probe against loopback instead of silence.
-                game->map.data->pcmTarget.store(0,memory_order_release);
-                native=make_unique<NativePcmBridge>(*game->map.data,meter);
-                loop.useNative(false);sender.retire(1,emit);
-            }
-#endif
-            if(loop.failed)throw runtime_error("Default audio device unavailable (48 kHz Float32)");
-            // WASAPI timestamps the first sample: by the time a packet is
-            // readable it is already a device period old. Interleave ready
-            // producers, PCM first, instead of blocking it behind 4 object blocks.
-            auto& bed=loop.ring;
-            auto depth=bed.head.load(memory_order_acquire)-bed.tail.load(memory_order_relaxed);
-            if(depth>meter.pcmHigh.load())meter.pcmHigh=depth;
-            Ring* objects=game?game->map.data:nullptr;
-            auto previousTail=objects?objects->tail.load(memory_order_relaxed):0u;
-            for(int i=0;i<4;i++){
-                auto pcm=bed.peek();
-                if(pcm){
-#ifdef OST_GUM
-                    if(native){
-                        native->reference(*pcm);
-                        sender.audio(*pcm,emit,&bed);
-                        if(native->target)loop.useNative(true);
-                    }else sender.audio(*pcm,emit,&bed);
-#else
-                    sender.audio(*pcm,emit,&bed);
-#endif
-                }
-                auto b=objects?objects->peek():nullptr;
-                if(!b){
-                    if(!pcm)break;
-                    continue;
-                }
+            device.volume.apply();
+            Ring* objects=game->map.data;
+            auto previousTail=objects->tail.load(memory_order_relaxed);
+            for(int i=0;i<8;i++){
+                auto b=objects->peek();
+                if(!b)break;
 #ifdef OST_GUM
                 if(b->stream==UINT32_MAX){
-                    if(native&&native->convert(*b)){
-                        loop.useNative(true);
+                    if(native.convert(*b)){
+                        if(native.changed){sender.retire(1,emit);native.changed=false;}
                         sender.audio(*b,emit,objects);
+                        lastPcm=now();
                     }else objects->release();
                     continue;
                 }
@@ -205,18 +186,30 @@ struct Controller{
                 if(b->count)lastGame=now();
                 sender.object(*b,emit,*objects);
             }
-            pending=bed.peek()||(objects&&objects->peek());
+            pending=objects->peek()!=nullptr;
 #ifdef OST_GUM
             if(objects&&objects->tail.load(memory_order_relaxed)!=previousTail)SetEvent(game->space);
 #endif
             if(now()-lastInfo>=500000000){
-                set(sourceLost?L"对象源已退出 · 仅 PCM，请重新监听":
-                    lastGame&&now()-lastGame<200000000ULL?L"空间对象 + PCM":(useGame&&game?L"PCM · 等待空间对象":L"正在发送 PCM"),
-                    (meter.nativePcm?L"audiodg 原生 PCM  ·  ":L"WASAPI PCM  ·  ")+loop.status());
+                auto endpoint=Device::current();
+                if(Device::identifier(endpoint.Get())!=device.id||Device::readLayout(endpoint.Get())!=device.types){
+                    failureDetail=L"默认播放设备或声道布局已更改，请重新监听。";
+                    throw runtime_error("Default output changed");
+                }
+                device.volume.apply(true);
+                bool spatial=lastGame&&now()-lastGame<200000000ULL;
+                bool pcm=lastPcm&&now()-lastPcm<500000000ULL;
+                wstring clock;
+#ifdef OST_GUM
+                if(native.conflictUntil>ticks()){
+                    pcm=false;clock=L"多个同声道音源，PCM 已暂停。请只保留目标输出设备播放。";
+                }else clock=pcm?format(L"audiodg  ·  {} 帧 / 块",meter.packetFrames.load()):L"audiodg  ·  等待 PCM 数据";
+#endif
+                set(spatial?(pcm?L"空间对象 + PCM":L"空间对象"):pcm?
+                    (useGame?L"PCM · 等待空间对象":L"正在发送 PCM"):L"已连接 · 等待音频",description,clock);
                 lastInfo=now();
             }
         }
-        loop.quit.set();
         sender.finish(emit);
     }
 };

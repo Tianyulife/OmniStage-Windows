@@ -7,7 +7,7 @@ set "COREKIT=%CD%\.deps\frida-native\core"
 if not exist "%GUMKIT%\frida-gum.lib" (echo Missing Frida 17.31.0 gum x64 devkit in %GUMKIT% & exit /b 1)
 if not exist "%COREKIT%\frida-core.lib" (echo Missing Frida 17.31.0 core x64 devkit in %COREKIT% & exit /b 1)
 if not exist build\native mkdir build\native
-if not defined OST_OUTPUT set "OST_OUTPUT=dist\ost\Gum-NativePCM"
+if not defined OST_OUTPUT set "OST_OUTPUT=dist\ost\SharedClock"
 set "OUT=%OST_OUTPUT%"
 if not exist "%OUT%" mkdir "%OUT%"
 pwsh -NoProfile -ExecutionPolicy Bypass -File native2\gum\prepare.ps1

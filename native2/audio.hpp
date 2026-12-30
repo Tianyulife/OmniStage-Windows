@@ -23,8 +23,7 @@ struct alignas(64) Ring {
     atomic<U> rejected{0};
 #endif
 #ifdef OST_GUM
-    // Written before injection. Target is selected by matching this endpoint's
-    // loopback during bootstrap; zero permits bounded candidate discovery.
+    // Reserved target remains zero so competing PCM domains remain visible.
     uint32_t pcmChannels=0,pcmTypes[8]{},captureObjects=1;
     atomic<U> pcmTarget{0};
 #endif
@@ -130,15 +129,10 @@ inline void bed(Block& b,const B* input,const vector<unsigned>& types){
 }
 struct Device {
     ComPtr<IMMDevice> dev;
-    ComPtr<IAudioClient> audio;
-    ComPtr<IAudioCaptureClient> capture;
     ComPtr<IAudioEndpointVolume> vol;
     VolumeLease<> volume;
-    Event event;
     wstring id,name;
     vector<unsigned> types;
-    UINT32 minFrames=0,periodFrames=0;
-    bool running=false;
     static ComPtr<IMMDevice> current(){
         ComPtr<IMMDeviceEnumerator> e;
         check(CoCreateInstance(__uuidof(MMDeviceEnumerator),nullptr,CLSCTX_ALL,IID_PPV_ARGS(&e)));
@@ -154,7 +148,7 @@ struct Device {
         float level=0,db=0;BOOL muted=FALSE;
         check(v->GetMasterVolumeLevelScalar(&level));check(v->GetMasterVolumeLevel(&db));check(v->GetMute(&muted));
         if(percent)*percent=int(lround(level*100));
-        return format(L"Windows 主音量  {:.0f}%   ·   {:.1f} dB   ·   {}",level*100,db,muted?L"已静音":L"未静音");
+        return format(L"Windows 主音量  {:.0f}%   ·   {:.1f} dB   ·   {}",level*100,db,muted?L"本机静音":L"本机未静音");
     }
     explicit Device(bool silence){
         dev=current();id=identifier(dev.Get());
@@ -163,63 +157,29 @@ struct Device {
             PROPVARIANT v{};if(SUCCEEDED(ps->GetValue(PKEY_Device_FriendlyName,&v))&&v.vt==VT_LPWSTR)name=v.pwszVal;
             PropVariantClear(&v);
         }
-        check(dev->Activate(__uuidof(IAudioClient),CLSCTX_ALL,nullptr,(void**)audio.GetAddressOf()));
-        WAVEFORMATEX* fmt=nullptr;check(audio->GetMixFormat(&fmt));
-        unique_ptr<WAVEFORMATEX,decltype(&CoTaskMemFree)> guard(fmt,CoTaskMemFree);
-        unsigned mask=0;bool floating=fmt->wFormatTag==WAVE_FORMAT_IEEE_FLOAT;
-        if(fmt->wFormatTag==WAVE_FORMAT_EXTENSIBLE&&fmt->cbSize>=22){
-            auto f=(WAVEFORMATEXTENSIBLE*)fmt;mask=f->dwChannelMask;
-            floating=f->SubFormat==KSDATAFORMAT_SUBTYPE_IEEE_FLOAT;
-        }
-        require(floating&&fmt->wBitsPerSample==32&&fmt->nSamplesPerSec==48000&&fmt->nBlockAlign==fmt->nChannels*4,"Requires 48 kHz Float32");
-        types=layout(fmt->nChannels,mask);
-        constexpr DWORD flags=AUDCLNT_STREAMFLAGS_LOOPBACK|AUDCLNT_STREAMFLAGS_EVENTCALLBACK;
-        // Request a supported ~5 ms shared period. Do not force a format or
-        // period lock on other clients. Some HDMI drivers only allow 480 frames.
-        ComPtr<IAudioClient3> client;
-        UINT32 normal=0,step=0,maximum=0;
-        bool initialized=false;
-        if(SUCCEEDED(audio.As(&client)) &&
-           SUCCEEDED(client->GetSharedModeEnginePeriod(fmt,&normal,&step,&minFrames,&maximum)) && step){
-            UINT32 requested=max(minFrames,((240u+step-1)/step)*step);
-            if(requested<normal && requested<=maximum){
-                initialized=SUCCEEDED(client->InitializeSharedAudioStream(flags,requested,fmt,nullptr));
-                if(!initialized){
-                    client.Reset();audio.Reset();
-                    check(dev->Activate(__uuidof(IAudioClient),CLSCTX_ALL,nullptr,(void**)audio.GetAddressOf()));
-                }
-            }
-        }
-        if(!initialized)check(audio->Initialize(AUDCLNT_SHAREMODE_SHARED,flags,1000000,0,fmt,nullptr));
-        if(client || SUCCEEDED(audio.As(&client))){
-            WAVEFORMATEX* currentFmt=nullptr;
-            client->GetCurrentSharedModeEnginePeriod(&currentFmt,&periodFrames);
-            CoTaskMemFree(currentFmt);
-        }
-        check(audio->SetEventHandle(event));
-        check(audio->GetService(IID_PPV_ARGS(&capture)));
+        types=readLayout(dev.Get());
         if(silence){
             check(dev->Activate(__uuidof(IAudioEndpointVolume),CLSCTX_ALL,nullptr,(void**)vol.GetAddressOf()));
             volume.start(vol.Get(),id);
         }
-        check(audio->Start());running=true;
     }
-    ~Device(){if(running)audio->Stop();}
-    void stopCapture(){
-        if(running){check(audio->Stop());running=false;}
-        capture.Reset();audio.Reset();
-    }
-    template<class F>void drain(F submit){
-        for(int batch=0;batch<24;batch++){
-            UINT32 n=0; // GetBuffer reports AUDCLNT_S_BUFFER_EMPTY without a separate query.
-            BYTE* p=nullptr;DWORD flags;UINT64 q;
-            HRESULT hr=capture->GetBuffer(&p,&n,&flags,nullptr,&q);
-            if(hr==AUDCLNT_S_BUFFER_EMPTY)return;check(hr);
-            U start=(q&&!(flags&AUDCLNT_BUFFERFLAGS_TIMESTAMP_ERROR))?q/10000000*hz+(q%10000000)*hz/10000000:ticks();
-            for(UINT32 i=0;i<n;i+=2048){
-                submit((flags&AUDCLNT_BUFFERFLAGS_SILENT)||!p?nullptr:p+4*i*types.size(),min(2048u,n-i),start+U(i)*hz/48000,types);
-            }
-            check(capture->ReleaseBuffer(n));
-        }
+    static vector<unsigned> readLayout(IMMDevice* endpoint){
+        ComPtr<IPropertyStore> store;
+        check(endpoint->OpenPropertyStore(STGM_READ,&store));
+        PROPVARIANT value{};
+        struct Cleanup {PROPVARIANT& v; ~Cleanup(){PropVariantClear(&v);}} cleanup{value};
+        check(store->GetValue(PKEY_AudioEngine_DeviceFormat,&value));
+        require(value.vt==VT_BLOB&&value.blob.cbSize>=sizeof(WAVEFORMATEX),"Missing output format");
+        WAVEFORMATEXTENSIBLE ext{};
+        memcpy(&ext,value.blob.pBlobData,min<size_t>(sizeof ext,value.blob.cbSize));
+        auto& fmt=ext.Format;
+        bool extended=fmt.wFormatTag==WAVE_FORMAT_EXTENSIBLE;
+        require(!extended||value.blob.cbSize>=sizeof ext,"Incomplete output format");
+        // Dolby MAT reports the HDMI carrier, not the pre-encoder PCM rate.
+        bool mat=extended&&fmt.nChannels==8&&fmt.nSamplesPerSec==192000&&
+            (ext.SubFormat==KSDATAFORMAT_SUBTYPE_IEC61937_DOLBY_MAT21||
+             ext.SubFormat==KSDATAFORMAT_SUBTYPE_IEC61937_DOLBY_MAT20);
+        require(mat||(fmt.nSamplesPerSec==48000&&fmt.nChannels&&fmt.nChannels<=8),"Native PCM requires 48 kHz");
+        return layout(fmt.nChannels,extended?ext.dwChannelMask:0);
     }
 };
