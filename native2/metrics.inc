@@ -7,7 +7,7 @@
         if(us>driverMaxUs.load(memory_order_relaxed))driverMaxUs.store(us,memory_order_relaxed);
     }
     atomic<U> pcmPeriods{0},silentPcm{0},objectPeriods{0},emptyObjects{0},expired{0},overBudget{0},sourceExit{0},capacity{0};
-    atomic<U> rejected{0},badClock{0},lastPeer{0},lastObject{0},high{0};
+    atomic<U> slotSkips{0},rejected{0},badClock{0},lastPeer{0},lastObject{0},high{0};
     void dequeue(const Ring& ring,const Block& b){
         auto t=ticks();
         lastObject=ns(t);
@@ -19,7 +19,7 @@
         render.add(ns(b.captured)-ns(b.qpc));
         ipc.add(ns(t)-ns(b.captured));
 #if defined(OST_PURE) || defined(OST_GUM)
-        rejected=ring.rejected.load();
+        slotSkips=ring.rejected.load();
         auto commit=ring.published[tail&15];
         if(commit>=b.captured&&commit<=t){
             dispatch.add(ns(commit)-ns(b.captured));
@@ -52,7 +52,7 @@
         append("encode_to_first_fragment_ms",prepare);append("fragment_send_ms",write);
         result+=format(R"(,"pcm_periods":{},"silent_pcm_periods":{},"object_periods":{},"empty_object_skips":{},"expired_before_send":{},"finished_over_budget":{},"source_exits":{},"capacity_skips":{})",
             pcmPeriods.load(),silentPcm.load(),objectPeriods.load(),emptyObjects.load(),expired.load(),overBudget.load(),sourceExit.load(),capacity.load());
-        return result+format(R"(,"ring_high_water":{},"native_rejected":{},"invalid_clock":{})",high.load(),rejected.load(),badClock.load());
+        return result+format(R"(,"ring_high_water":{},"pcm_slot_skips":{},"native_rejected":{},"invalid_clock":{})",high.load(),slotSkips.load(),rejected.load()+slotSkips.load(),badClock.load());
     }
     void ended(string reason,string phase,string mode,U start,U end,const string& session,filesystem::path dir={}) const noexcept {
         try{

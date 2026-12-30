@@ -7,6 +7,7 @@ struct NativePcmBridge {
     bool changed=false;
     explicit NativePcmBridge(Ring& config,Meter& m):ring(config),meter(m){}
     bool convert(Block& b){
+        meter.slotSkips=ring.rejected.load(memory_order_relaxed);
         if(!b.count||b.count!=ring.pcmChannels||b.count>8||!b.frames||b.frames>2048||
            !b.objects[0].host||!b.qpc||b.qpc>b.captured){++meter.rejected;return false;}
         U id=b.objects[0].host;

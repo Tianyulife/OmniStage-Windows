@@ -136,6 +136,45 @@ static void pcmHookTest(){
     require(b&&b->frame==32&&all_of(b->pcm,b->pcm+64,[](auto v){return v==0;}),"Silent native packet never replays old PCM");ring.release();
     require(!capture->failed(),"PCM callback contained and valid");
 }
+static void pcmSlotTest(){
+    Shared shared;auto& ring=*shared.data;ring.pcmChannels=1;ring.pcmTypes[0]=8;
+    Control control;auto capture=make_unique<Capture>(control,nullptr,&ring);
+    auto push=[&](unsigned id){capture->pcm(id,1,1,1,&id);};
+    auto read=[&](unsigned id,U n){
+        auto b=ring.peek();
+        require(b&&b->objects[0].host==id&&b->pcm[0]==id&&b->frame==n&&b->quantum==n,
+                "PCM slot ownership and sequence");
+        ring.release();
+    };
+    for(unsigned id=10;id<14;++id)push(id);
+    Sleep(550);
+    push(14); // Old but unread: all four must survive.
+    require(!capture->failed()&&ring.rejected==1,"Busy PCM slots do not end capture");
+    capture->drain(ring,nullptr);
+    for(unsigned id=10;id<14;++id)read(id,0);
+    push(10);capture->drain(ring,nullptr);read(10,1);
+    push(14);capture->drain(ring,nullptr);read(14,0);
+    push(10);capture->drain(ring,nullptr);read(10,2);
+    push(15);push(16);capture->drain(ring,nullptr);
+    read(15,0);read(16,0);
+    push(17);require(ring.rejected==2,"Recent owners stay reserved");
+    for(unsigned pass=0;pass<3;++pass){
+        Sleep(550);
+        array<thread,4> producers;
+        auto base=20+pass*4;
+        for(unsigned i=0;i<4;++i)producers[i]=thread([&,i]{push(base+i);});
+        for(auto& t:producers)t.join();
+        capture->drain(ring,nullptr);
+        unsigned seen=0;
+        while(auto b=ring.peek()){
+            auto id=unsigned(b->objects[0].host);
+            require(id>=base&&id<base+4,"PCM slot stale data");
+            seen|=1u<<(id-base);read(id,0);
+        }
+        require(seen==15&&!capture->failed()&&ring.rejected==2,"Four concurrent PCM reclaims");
+    }
+    cout<<"PASS: PCM slot reuse, unread protection, live continuity and concurrent replacement\n";
+}
 static void pcmBridgeTest(){
     Shared shared;auto& ring=*shared.data;ring.pcmChannels=2;ring.pcmTypes[0]=2;ring.pcmTypes[1]=4;
     Meter meter;NativePcmBridge bridge(ring,meter);
@@ -157,7 +196,7 @@ static void pcmBridgeTest(){
     sendVolume.bedGain=1;
 }
 int main(){
-    try{gum_init_embedded();hookTest();capacityTest();concurrentTest();cacheTest();pcmHookTest();pcmBridgeTest();gum_deinit_embedded();
+    try{gum_init_embedded();hookTest();capacityTest();concurrentTest();cacheTest();pcmHookTest();pcmSlotTest();pcmBridgeTest();gum_deinit_embedded();
         cout<<"PASS: native Gum hooks, x64 ABI, PCM bits, metadata, lifecycle, HRESULT, overflow, 8 concurrent domains, cache reuse\n";return 0;
     }catch(const exception& e){cerr<<"FAIL: "<<e.what()<<"\n";return 1;}
 }

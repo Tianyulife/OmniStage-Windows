@@ -68,14 +68,55 @@ class Capture {
     Control& control;
     HANDLE work;
     struct PcmDomain {
-        atomic<U> key{0};
-        atomic<bool> active{false};
+        // Keys are Windows user-mode pointers. Claim the slot and its writer
+        // in one CAS so a stale lookup cannot write under a new owner's key.
+        static constexpr U busy=U(1)<<63;
+        atomic<U> owner{0};
+        atomic<U> lastWrite{0};
         atomic<uint32_t> head{0},tail{0};
         U frame=0,quantum=0;
         array<Block,8> blocks;
     };
     array<PcmDomain,4> pcmDomains;
     Ring* pcmConfig;
+    PcmDomain* claimPcm(U key,U now){
+        constexpr U busy=PcmDomain::busy;
+        if(!key||(key&busy))return nullptr;
+        // Bounded retries only. Prefer an existing owner, then an unused slot,
+        // then the oldest drained owner outside the source conflict window.
+        for(size_t attempt=0;attempt<pcmDomains.size();++attempt){
+            PcmDomain* candidate=nullptr;
+            U expected=0,oldest=UINT64_MAX;
+            for(auto& d:pcmDomains){
+                U owner=d.owner.load(memory_order_acquire);
+                if((owner&~busy)==key){
+                    if(owner&busy)return nullptr;
+                    candidate=&d;expected=owner;break;
+                }
+                if(owner&busy)continue;
+                U last=d.lastWrite.load(memory_order_relaxed);
+                if(owner&&(now<=last||now-last<hz/2||
+                           d.head.load(memory_order_relaxed)!=d.tail.load(memory_order_acquire)))continue;
+                if(!candidate||last<oldest){candidate=&d;expected=owner;oldest=last;}
+            }
+            if(!candidate)return nullptr;
+            auto& d=*candidate;
+            if(!d.owner.compare_exchange_strong(expected,key|busy,memory_order_acq_rel))continue;
+            if(expected!=key){
+                // Recheck after ownership: the old writer may have completed
+                // another callback between selection and CAS (same key).
+                U last=d.lastWrite.load(memory_order_relaxed);
+                if(expected&&(now<=last||now-last<hz/2||
+                              d.head.load(memory_order_relaxed)!=d.tail.load(memory_order_acquire))){
+                    d.owner.store(expected,memory_order_release);continue;
+                }
+                // The consumer owns tail. Keep both queue indices monotonic.
+                d.frame=d.quantum=0;
+            }
+            return &d;
+        }
+        return nullptr;
+    }
 public:
     explicit Capture(Control& c,HANDLE signal=nullptr,Ring* config=nullptr):control(c),work(signal),pcmConfig(config){}
     void notify(){if(work)SetEvent(work);}
@@ -89,22 +130,16 @@ public:
         if(channels!=pcmConfig->pcmChannels||channels>8||!channels||!frames||frames>2048||flags>2){
             if(target==key)fail(Error::layout);return;
         }
-        PcmDomain* selected=nullptr;
-        for(auto& d:pcmDomains){
-            U expected=0;
-            if(d.key.load(memory_order_acquire)==key||d.key.compare_exchange_strong(expected,key)){
-                selected=&d;break;
-            }
-        }
-        if(!selected){fail(Error::domains);return;}
+        const U entered=ticks();
+        auto selected=claimPcm(key,entered);
+        if(!selected){pcmConfig->rejected.fetch_add(1,memory_order_relaxed);return;}
         auto& d=*selected;
-        if(d.active.exchange(true)){fail(Error::overlap);return;}
-        struct Leave{atomic<bool>& active;~Leave(){active.store(false,memory_order_release);}}leave{d.active};
+        struct Leave{PcmDomain& d;U key;~Leave(){d.owner.store(key,memory_order_release);}}leave{d,key};
         auto h=d.head.load(memory_order_relaxed);
         if(h-d.tail.load(memory_order_acquire)>=d.blocks.size()){fail(Error::capacity);return;}
         auto& b=d.blocks[h&7];
         b.stream=UINT32_MAX;b.frame=d.frame;b.quantum=d.quantum++;
-        b.frames=frames;b.count=channels;b.qpc=b.captured=ticks();
+        b.frames=frames;b.count=channels;b.qpc=b.captured=entered;
         for(unsigned ch=0;ch<channels;++ch){
             b.objects[ch]={key,ch,pcmConfig->pcmTypes[ch],2,0,0,0,0,1,1};
             auto out=b.pcm+ch*frames;
@@ -114,6 +149,7 @@ public:
             }else memset(out,0,frames*4);
         }
         b.captured=ticks();d.frame+=frames;
+        d.lastWrite.store(b.captured,memory_order_relaxed);
         d.head.fetch_add(1,memory_order_release);notify();
     }
     Domain* begin(uintptr_t key,uint32_t frames,U qpc){
