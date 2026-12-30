@@ -244,6 +244,7 @@ struct Ui{
         if(now()>=nextLevel||(ctl&&ctl->finished))refreshLevel();
         if(!ctl)return;
         const bool done=ctl->finished.load();
+        ctl->trace.flush();
         wstring title,description,clock;
         {lock_guard g(ctl->lock);title=ctl->state;description=ctl->info;clock=ctl->clockText;}
         SetWindowText(state,title.c_str());SetWindowText(detail,description.c_str());SetWindowText(clockLine,clock.c_str());

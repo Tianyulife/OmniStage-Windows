@@ -1,5 +1,6 @@
 #pragma once
 #include "engine.hpp"
+#include "sender_trace.hpp"
 #ifdef OST_PURE
 #include "publisher.hpp"
 struct Game{
@@ -81,6 +82,7 @@ struct Controller{
     Event quit{true},confirm;
     atomic<bool> connected=false,finished=false;
     Meter meter;
+    SenderTrace trace;
     mutex lock;
     wstring state=L"正在打开雷电网卡",info,clockText,failureDetail;
     thread worker;
@@ -98,7 +100,7 @@ struct Controller{
             connected=false;finished=true;
         });
     }
-    ~Controller(){quit.set();if(worker.joinable())worker.join();}
+    ~Controller(){quit.set();if(worker.joinable())worker.join();trace.flush();}
     void run(const Adapter& a,bool useGame){
         Apartment apt;Pcap p;p.start(a);
         Session session(a.mac);
@@ -109,13 +111,16 @@ struct Controller{
                     auto start=now();
                     auto sent=p.sendMany(p.tx,buf,len,0);
                     meter.driverTime(start);meter.batchCalls++;
+                    if(trace.ring)trace.checkStage("npcap_batch",now()-start);
                     require(sent==len,"Incomplete Npcap batch");
                     return true;
                 });
             }
 #endif
             auto start=now();
-            bool ok=p.write(frame);meter.driverTime(start);return ok;
+            bool ok=p.write(frame);meter.driverTime(start);
+            if(trace.ring)trace.checkStage("npcap_write",now()-start);
+            return ok;
         };
         auto recv=[&]{p.drain([&](Bytes packet){session.handle(packet,emit);});};
         phase="discovery";
@@ -132,7 +137,8 @@ struct Controller{
         }
         connected=false;
         phase="starting";
-        Task task;
+        trace.session=sid;
+        SenderPriority task(trace);
         Sender sender(session.link,meter);
         Device device(true);
         auto description=device.name+format(L"  ·  48 kHz  ·  {} 声道",device.types.size())+samsungStatus(device.name);
@@ -149,27 +155,37 @@ struct Controller{
         HANDLE active[]={quit,p.event,game->wake.h,game->child.h};
         U lastInfo=0,lastGame=0,lastPcm=0;
         bool pending=false;
+        trace.ring=game->map.data;
         phase="streaming";
         while(true){
+            SenderTrace::Span span{trace,"wait_events"};
             auto r=WaitForMultipleObjects(4,active,FALSE,pending?0:10);
+            span.next("receive");
             pending=false;
             if(r==WAIT_OBJECT_0)break;
             require(r!=WAIT_FAILED,"Wait");
             if(r==WAIT_OBJECT_0+1)recv();
+            span.next("source_check");
             if(WaitForSingleObject(game->child,0)==WAIT_OBJECT_0){
                 meter.sourceExit++;throw runtime_error("Audio source exited");
             }
+            span.next("heartbeat");
             meter.lastPeer=session.last;session.maintain(emit);sender.beat(emit);
+            span.next("volume");
             device.volume.apply();
+            span.next("queue_scan");
             Ring* objects=game->map.data;
             auto previousTail=objects->tail.load(memory_order_relaxed);
             for(int i=0;i<8;i++){
+                span.next("queue_peek");
                 auto b=objects->peek();
                 if(!b)break;
 #ifdef OST_GUM
                 if(b->stream==UINT32_MAX){
+                    span.next("pcm_convert");
                     if(native.convert(*b)){
                         if(native.changed){sender.retire(1,emit);native.changed=false;}
+                        span.next("pcm_send");
                         sender.audio(*b,emit,objects);
                         lastPcm=now();
                     }else objects->release();
@@ -184,19 +200,25 @@ struct Controller{
                     continue;
                 }
                 if(b->count)lastGame=now();
+                span.next("object_send");
                 sender.object(*b,emit,*objects);
             }
+            span.next("signal_space");
             pending=objects->peek()!=nullptr;
 #ifdef OST_GUM
             if(objects&&objects->tail.load(memory_order_relaxed)!=previousTail)SetEvent(game->space);
 #endif
             if(now()-lastInfo>=500000000){
+                span.next("default_device");
                 auto endpoint=Device::current();
+                span.next("device_layout");
                 if(Device::identifier(endpoint.Get())!=device.id||Device::readLayout(endpoint.Get())!=device.types){
                     failureDetail=L"默认播放设备或声道布局已更改，请重新监听。";
                     throw runtime_error("Default output changed");
                 }
+                span.next("volume_refresh");
                 device.volume.apply(true);
+                span.next("ui_update");
                 bool spatial=lastGame&&now()-lastGame<200000000ULL;
                 bool pcm=lastPcm&&now()-lastPcm<500000000ULL;
                 wstring clock;
