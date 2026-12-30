@@ -4,6 +4,8 @@
 
 **[下载 Windows x64 运行包](https://github.com/Tianyulife/OmniStage-Windows/releases/download/v1.4.0/OmniStage-Gum-x64.zip)** · [安装与使用](docs/使用说明.md) · [发布说明与校验文件](https://github.com/Tianyulife/OmniStage-Windows/releases/tag/v1.4.0) · [Mac 接收端项目](https://github.com/Tianyulife/OmniStage-Mac#安装与连接)
 
+Windows v1.4.0 请配套使用 [Mac v0.5.0（下载 DMG）](https://github.com/Tianyulife/OmniStage-Mac/releases/download/v0.5.0/OmniStage-Mac-0.5.0-arm64.dmg)。Mac v0.5.0 会拒绝旧版发送端。仍使用 Windows v1.3.0 时，请保留 [Mac v0.4.0](https://github.com/Tianyulife/OmniStage-Mac/releases/tag/v0.4.0)。
+
 ## 快速连接
 
 1. 在 Windows 安装 [Npcap](https://npcap.com/)，用支持雷电网络的线缆直连两台电脑。默认播放设备使用 48 kHz Float32 共享模式。
@@ -15,7 +17,7 @@
 
 ## v1.4.0 共享回调时钟
 
-PCM 和游戏对象都来自 audiodg，直接发送各自的回调入口时间。关闭对象模式后只发送 PCM。使用支持 `audiodg-callback-v1` 的 Mac 接收端才能按新方案同步。Windows 运行包不含 Mac 应用。详见[版本说明](docs/releases/v1.4.0.md)。
+PCM 和游戏对象都来自 audiodg，直接发送各自的回调入口时间。关闭对象模式后只发送 PCM。Mac v0.5.0 按 `audiodg-callback-v1` 对齐两路音频，取消对象先到时最多 15 ms 的额外等待，保留播放缓冲和设备时钟漂移补偿。详见[版本说明](docs/releases/v1.4.0.md)。
 
 同一声道数的多个输出设备可能无法区分。请只在目标设备播放，发现多个匹配音源时程序会暂停 PCM。仅在可信的雷电直连设备间使用。
 
